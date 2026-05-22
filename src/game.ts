@@ -3,6 +3,7 @@ import Stats from 'three/examples/jsm/libs/stats.module.js';
 import { FpsCamera } from './fps-camera';
 import { InputController } from './input';
 import { PlayerPhysics } from './player-physics';
+import { Skybox } from './skybox';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
@@ -25,6 +26,9 @@ const PLAYER_LIGHT_OFFSET = new THREE.Vector3(0, 0.15, 0.2);
 const SUN_LIGHT_COLOR = 0xffffff;
 const SUN_LIGHT_INTENSITY = 0.2;
 const SUN_LIGHT_POSITION = new THREE.Vector3(5, 8, 4);
+const SKYBOX_FALLBACK_COLOR = 0xaeb7bd;
+const SKYBOX_RADIUS = 2400;
+const SKYBOX_TEXTURE_URL = '/assets/textures/sky/snow_field_2_puresky_4k.jpg';
 const TERRAIN_COLOR_TINT = 0xffffff;
 const TERRAIN_GRID_SIZE = 5;
 const TERRAIN_MAP_URL = '/assets/textures/terrain/granite/diffuse.jpg';
@@ -47,6 +51,11 @@ export class Game {
   );
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private readonly skybox = new Skybox({
+    fallbackColor: SKYBOX_FALLBACK_COLOR,
+    radius: SKYBOX_RADIUS,
+    textureUrl: SKYBOX_TEXTURE_URL,
+  });
   private readonly stats = new Stats();
   private readonly terrain = new Terrain({
     colorTint: TERRAIN_COLOR_TINT,
@@ -100,6 +109,7 @@ export class Game {
 
     this.addLighting();
     this.scene.add(this.fpsCamera.object);
+    this.scene.add(this.skybox.object);
     this.scene.add(this.terrain.object);
     this.scene.add(this.weapon.object);
 
@@ -116,6 +126,7 @@ export class Game {
     this.inputController.dispose();
     this.fpsCamera.dispose();
     this.weaponTheatreHelper?.dispose();
+    this.skybox.dispose();
     this.terrain.dispose();
     this.stats.dom.remove();
     this.renderer.dispose();
@@ -154,6 +165,7 @@ export class Game {
     const playerFrame = this.playerPhysics.update(delta, input, this.terrain, this.fpsCamera.yaw);
     this.terrain.update(playerFrame.position);
     const viewFrame = this.fpsCamera.update(delta, input, playerFrame);
+    this.skybox.update(viewFrame.origin);
 
     if (input.weaponSelect.slot !== null) {
       this.weaponCycle.requestSelect(input.weaponSelect.slot - 1);
