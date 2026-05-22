@@ -6,19 +6,65 @@ import { PlayerPhysics } from './player-physics';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
+import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
 
+const ENABLE_WEAPON_THEATRE_HELPERS = true;
 const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
+const MODEL_BASE_OFFSET = new THREE.Vector3(0.112, -0.115, -0.257);
+const MODEL_BASE_ROTATION = new THREE.Euler(0, -Math.PI / 2, 0, 'YXZ');
+const MODEL_BASE_SCALE = 1;
+const GLOBAL_LIGHT_COLOR = 0xf3f7ff;
+const GLOBAL_LIGHT_GROUND_COLOR = 0x4c5047;
+const GLOBAL_LIGHT_INTENSITY = 0.1;
+const PLAYER_LIGHT_COLOR = 0xf1f7ff;
+const PLAYER_LIGHT_DECAY = 1.4;
+const PLAYER_LIGHT_DISTANCE = 100;
+const PLAYER_LIGHT_INTENSITY = 2;
+const PLAYER_LIGHT_OFFSET = new THREE.Vector3(0, 0.15, 0.2);
+const SUN_LIGHT_COLOR = 0xffffff;
+const SUN_LIGHT_INTENSITY = 0.2;
+const SUN_LIGHT_POSITION = new THREE.Vector3(5, 8, 4);
+const TERRAIN_COLOR_TINT = 0xffffff;
+const TERRAIN_GRID_SIZE = 5;
+const TERRAIN_MAP_URL = '/assets/textures/terrain/granite/diffuse.jpg';
+const TERRAIN_METALNESS = 0.25;
+const TERRAIN_NORMAL_MAP_URL = '/assets/textures/terrain/granite/normal.jpg';
+const TERRAIN_NORMAL_STRENGTH = 2;
+const TERRAIN_ROUGHNESS = 0.7;
+const TERRAIN_TEXTURE_WORLD_SIZE = 20;
+const TERRAIN_TILE_SIZE = 100;
 
 export class Game {
   private readonly fpsCamera: FpsCamera;
   private readonly inputController: InputController;
   private readonly playerPhysics = new PlayerPhysics();
+  private readonly playerLight = new THREE.PointLight(
+    PLAYER_LIGHT_COLOR,
+    PLAYER_LIGHT_INTENSITY,
+    PLAYER_LIGHT_DISTANCE,
+    PLAYER_LIGHT_DECAY,
+  );
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly stats = new Stats();
-  private readonly terrain = new Terrain();
-  private readonly weapon = new Weapon({ url: MODEL_URL });
+  private readonly terrain = new Terrain({
+    colorTint: TERRAIN_COLOR_TINT,
+    gridSize: TERRAIN_GRID_SIZE,
+    mapUrl: TERRAIN_MAP_URL,
+    metalness: TERRAIN_METALNESS,
+    normalMapUrl: TERRAIN_NORMAL_MAP_URL,
+    normalStrength: TERRAIN_NORMAL_STRENGTH,
+    roughness: TERRAIN_ROUGHNESS,
+    textureWorldSize: TERRAIN_TEXTURE_WORLD_SIZE,
+    tileSize: TERRAIN_TILE_SIZE,
+  });
+  private readonly weapon = new Weapon({
+    url: MODEL_URL,
+    baseOffset: MODEL_BASE_OFFSET,
+    baseRotation: MODEL_BASE_ROTATION,
+    baseScale: MODEL_BASE_SCALE,
+  });
   private readonly weaponCycle = new BasicWeaponCycleController();
   private readonly weaponLookDelta = new THREE.Vector2();
   private readonly weaponCycleOffset: WeaponCycleOffset = {
@@ -29,6 +75,7 @@ export class Game {
 
   private frameId = 0;
   private lastFrameTime = performance.now();
+  private weaponTheatreHelper: WeaponTheatreHelper | null = null;
 
   constructor(private readonly app: HTMLDivElement) {
     this.scene.background = new THREE.Color(0xaeb7bd);
@@ -46,6 +93,7 @@ export class Game {
 
     this.inputController = new InputController(this.renderer.domElement);
     this.fpsCamera = new FpsCamera();
+    this.playerLight.position.copy(PLAYER_LIGHT_OFFSET);
 
     this.app.dataset.modelLoaded = 'false';
     this.app.dataset.cameraMode = 'fps';
@@ -58,6 +106,7 @@ export class Game {
     window.addEventListener('resize', this.handleResize);
 
     void this.loadWeapon();
+    void this.loadWeaponTheatreHelpers();
     this.animate();
   }
 
@@ -66,16 +115,22 @@ export class Game {
     window.removeEventListener('resize', this.handleResize);
     this.inputController.dispose();
     this.fpsCamera.dispose();
+    this.weaponTheatreHelper?.dispose();
+    this.terrain.dispose();
     this.stats.dom.remove();
     this.renderer.dispose();
   }
 
   private addLighting() {
-    const hemiLight = new THREE.HemisphereLight(0xf3f7ff, 0x4c5047, 2.8);
+    const hemiLight = new THREE.HemisphereLight(
+      GLOBAL_LIGHT_COLOR,
+      GLOBAL_LIGHT_GROUND_COLOR,
+      GLOBAL_LIGHT_INTENSITY,
+    );
     this.scene.add(hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xffffff, 3.5);
-    sun.position.set(5, 8, 4);
+    const sun = new THREE.DirectionalLight(SUN_LIGHT_COLOR, SUN_LIGHT_INTENSITY);
+    sun.position.copy(SUN_LIGHT_POSITION);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.left = -10;
@@ -83,6 +138,8 @@ export class Game {
     sun.shadow.camera.top = 10;
     sun.shadow.camera.bottom = -10;
     this.scene.add(sun);
+
+    this.fpsCamera.object.add(this.playerLight);
   }
 
   private animate = () => {
@@ -95,6 +152,7 @@ export class Game {
 
     const input = this.inputController.sampleFrame();
     const playerFrame = this.playerPhysics.update(delta, input, this.terrain, this.fpsCamera.yaw);
+    this.terrain.update(playerFrame.position);
     const viewFrame = this.fpsCamera.update(delta, input, playerFrame);
 
     if (input.weaponSelect.slot !== null) {
@@ -140,5 +198,14 @@ export class Game {
     } catch (error) {
       console.error('Failed to load weapon model:', error);
     }
+  }
+
+  private async loadWeaponTheatreHelpers() {
+    if (!ENABLE_WEAPON_THEATRE_HELPERS) {
+      return;
+    }
+
+    const { createWeaponTheatreHelper } = await import('./weapon-theatre-helpers');
+    this.weaponTheatreHelper = await createWeaponTheatreHelper({ weapon: this.weapon });
   }
 }

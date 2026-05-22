@@ -12,6 +12,8 @@
     "three": "^0.184.0"
   },
   "devDependencies": {
+    "@theatre/core": "^0.5.1",
+    "@theatre/studio": "^0.5.1",
     "@types/three": "^0.184.1",
     "typescript": "^6.0.3",
     "vite": "^8.0.14"

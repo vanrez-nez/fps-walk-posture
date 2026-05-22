@@ -5,7 +5,7 @@ import type { WeaponCycleOffset } from './weapon-cycle';
 
 const BOB_LATERAL_SCALE = 0.018;
 const BOB_VERTICAL_SCALE = 0.035;
-const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.26, -0.3, -0.84);
+const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.112, -0.115, -0.257);
 const DEFAULT_BASE_ROTATION = new THREE.Euler(0, Math.PI, 0, 'YXZ');
 const DEFAULT_TARGET_SIZE = 0.48;
 const LANDING_DROP_SCALE = 0.08;
@@ -21,6 +21,7 @@ export type WeaponOptions = {
   url: string;
   baseOffset?: THREE.Vector3;
   baseRotation?: THREE.Euler;
+  baseScale?: number;
 };
 
 export type WeaponPresentationFrame = {
@@ -55,14 +56,17 @@ export class Weapon {
   private readonly targetSize: number;
   private readonly turnLagRotation = new THREE.Quaternion();
   private readonly url: string;
+  private baseScale: number;
 
   constructor(options: WeaponOptions) {
     this.object.name = 'weapon';
     this.baseOffset = options.baseOffset?.clone() ?? DEFAULT_BASE_OFFSET.clone();
     this.baseRotation = options.baseRotation?.clone() ?? DEFAULT_BASE_ROTATION.clone();
+    this.baseScale = options.baseScale ?? 1;
     this.targetSize = options.targetSize ?? DEFAULT_TARGET_SIZE;
     this.url = options.url;
     this.modelRotation.setFromEuler(this.baseRotation);
+    this.object.scale.setScalar(this.baseScale);
   }
 
   async load() {
@@ -83,6 +87,32 @@ export class Weapon {
 
   getCenter(target = new THREE.Vector3()) {
     return new THREE.Box3().setFromObject(this.object).getCenter(target);
+  }
+
+  getBaseOffset(target = new THREE.Vector3()) {
+    return target.copy(this.baseOffset);
+  }
+
+  getBaseRotation(target = new THREE.Euler(0, 0, 0, 'YXZ')) {
+    return target.copy(this.baseRotation);
+  }
+
+  getBaseScale() {
+    return this.baseScale;
+  }
+
+  setBaseOffset(offset: THREE.Vector3) {
+    this.baseOffset.copy(offset);
+  }
+
+  setBaseRotation(rotation: THREE.Euler) {
+    this.baseRotation.copy(rotation);
+    this.modelRotation.setFromEuler(this.baseRotation);
+  }
+
+  setBaseScale(scale: number) {
+    this.baseScale = Math.max(scale, 0.01);
+    this.object.scale.setScalar(this.baseScale);
   }
 
   update(delta: number, frame: WeaponPresentationFrame, cycleOffset: WeaponCycleOffset) {
