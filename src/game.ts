@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import Stats from 'three/examples/jsm/libs/stats.module.js';
 import { FpsCamera } from './fps-camera';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
@@ -9,6 +10,7 @@ export class Game {
   private readonly fpsCamera: FpsCamera;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private readonly stats = new Stats();
   private readonly terrain = new Terrain();
   private readonly weapon = new Weapon({ url: MODEL_URL, targetSize: 4 });
 
@@ -24,6 +26,10 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.app.appendChild(this.renderer.domElement);
+
+    this.stats.showPanel(0);
+    this.stats.dom.style.cursor = 'none';
+    this.app.appendChild(this.stats.dom);
 
     this.fpsCamera = new FpsCamera({ domElement: this.renderer.domElement });
 
@@ -45,6 +51,7 @@ export class Game {
     cancelAnimationFrame(this.frameId);
     window.removeEventListener('resize', this.handleResize);
     this.fpsCamera.dispose();
+    this.stats.dom.remove();
     this.renderer.dispose();
   }
 
@@ -65,6 +72,7 @@ export class Game {
 
   private animate = () => {
     this.frameId = requestAnimationFrame(this.animate);
+    this.stats.begin();
 
     const now = performance.now();
     const delta = Math.min((now - this.lastFrameTime) / 1000, 0.05);
@@ -72,6 +80,7 @@ export class Game {
 
     this.fpsCamera.update(delta);
     this.renderer.render(this.scene, this.fpsCamera.camera);
+    this.stats.end();
   };
 
   private handleResize = () => {
@@ -89,4 +98,3 @@ export class Game {
     }
   }
 }
-
