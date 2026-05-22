@@ -1,0 +1,11 @@
+Model Information:
+* title:	AR23_Liberator Helldivers 2
+* source:	https://sketchfab.com/3d-models/ar23-liberator-helldivers-2-f98eace808004290b9f3d5de61eafe13
+* author:	Yuniesque (https://sketchfab.com/Yuniesque)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "AR23_Liberator Helldivers 2" (https://sketchfab.com/3d-models/ar23-liberator-helldivers-2-f98eace808004290b9f3d5de61eafe13) by Yuniesque (https://sketchfab.com/Yuniesque) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
