@@ -22,6 +22,29 @@ body,
   overflow: hidden;
 }
 
+#app::before,
+#app::after {
+  content: "";
+  position: fixed;
+  z-index: 5;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+  background: rgb(235 242 244 / 78%);
+  box-shadow: 0 0 2px rgb(0 0 0 / 55%);
+  transform: translate(-50%, -50%);
+}
+
+#app::before {
+  width: 14px;
+  height: 1px;
+}
+
+#app::after {
+  width: 1px;
+  height: 14px;
+}
+
 canvas {
   display: block;
   cursor: none;

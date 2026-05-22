@@ -1,0 +1,218 @@
+const MOVEMENT_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const SPRINT_KEYS = new Set(['ShiftLeft', 'ShiftRight']);
+const CROUCH_KEYS = new Set(['ControlLeft', 'ControlRight', 'KeyC']);
+const WEAPON_SLOT_KEYS = new Map([
+  ['Digit1', 1],
+  ['Digit2', 2],
+  ['Digit3', 3],
+  ['Digit4', 4],
+  ['Digit5', 5],
+  ['Digit6', 6],
+  ['Digit7', 7],
+  ['Digit8', 8],
+  ['Digit9', 9],
+]);
+
+export type WeaponSelectIntent = {
+  next: boolean;
+  previous: boolean;
+  slot: number | null;
+};
+
+export type InputSnapshot = {
+  moveX: number;
+  moveZ: number;
+  lookX: number;
+  lookY: number;
+  jumpPressed: boolean;
+  jumpHeld: boolean;
+  sprintHeld: boolean;
+  crouchHeld: boolean;
+  attackHeld: boolean;
+  blockHeld: boolean;
+  weaponSelect: WeaponSelectIntent;
+};
+
+export class InputController {
+  private readonly keys = new Set<string>();
+  private readonly mouseButtons = new Set<number>();
+
+  private isDragging = false;
+  private isPointerLocked = false;
+  private jumpPressed = false;
+  private lookX = 0;
+  private lookY = 0;
+  private weaponNext = false;
+  private weaponPrevious = false;
+  private weaponSlot: number | null = null;
+
+  constructor(private readonly domElement: HTMLElement) {
+    this.bindEvents();
+  }
+
+  dispose() {
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('mouseup', this.handleMouseUp);
+    window.removeEventListener('mousemove', this.handleMouseMove);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
+    this.domElement.removeEventListener('mousedown', this.handleMouseDown);
+    this.domElement.removeEventListener('wheel', this.handleWheel);
+  }
+
+  sampleFrame(): InputSnapshot {
+    const snapshot = {
+      moveX: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
+      moveZ: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),
+      lookX: this.lookX,
+      lookY: this.lookY,
+      jumpPressed: this.jumpPressed,
+      jumpHeld: this.keys.has('Space'),
+      sprintHeld: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      crouchHeld: this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyC'),
+      attackHeld: this.mouseButtons.has(0),
+      blockHeld: this.mouseButtons.has(2),
+      weaponSelect: {
+        next: this.weaponNext,
+        previous: this.weaponPrevious,
+        slot: this.weaponSlot,
+      },
+    };
+
+    this.lookX = 0;
+    this.lookY = 0;
+    this.jumpPressed = false;
+    this.weaponNext = false;
+    this.weaponPrevious = false;
+    this.weaponSlot = null;
+
+    return snapshot;
+  }
+
+  private bindEvents() {
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('mouseup', this.handleMouseUp);
+    window.addEventListener('mousemove', this.handleMouseMove);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    this.domElement.addEventListener('contextmenu', this.handleContextMenu);
+    this.domElement.addEventListener('mousedown', this.handleMouseDown);
+    this.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
+  }
+
+  private handleKeyDown = (event: KeyboardEvent) => {
+    if (shouldPreventKeyDefault(event.code)) {
+      event.preventDefault();
+    }
+
+    const wasHeld = this.keys.has(event.code);
+    this.keys.add(event.code);
+
+    if (wasHeld) {
+      return;
+    }
+
+    if (event.code === 'Space') {
+      this.jumpPressed = true;
+    } else if (event.code === 'KeyE') {
+      this.weaponNext = true;
+    } else if (event.code === 'KeyQ') {
+      this.weaponPrevious = true;
+    } else {
+      this.weaponSlot = WEAPON_SLOT_KEYS.get(event.code) ?? this.weaponSlot;
+    }
+  };
+
+  private handleKeyUp = (event: KeyboardEvent) => {
+    this.keys.delete(event.code);
+  };
+
+  private handleMouseDown = (event: MouseEvent) => {
+    if (event.button === 0 || event.button === 2) {
+      event.preventDefault();
+    }
+
+    this.mouseButtons.add(event.button);
+
+    if (event.button !== 0) {
+      return;
+    }
+
+    this.isDragging = true;
+    void this.requestPointerLock();
+  };
+
+  private handleMouseUp = (event: MouseEvent) => {
+    this.mouseButtons.delete(event.button);
+
+    if (event.button === 0) {
+      this.isDragging = false;
+    }
+  };
+
+  private handleMouseMove = (event: MouseEvent) => {
+    if (!this.isPointerLocked && !this.isDragging) {
+      return;
+    }
+
+    this.lookX += event.movementX;
+    this.lookY += event.movementY;
+  };
+
+  private handleWheel = (event: WheelEvent) => {
+    event.preventDefault();
+
+    if (event.deltaY > 0) {
+      this.weaponNext = true;
+    } else if (event.deltaY < 0) {
+      this.weaponPrevious = true;
+    }
+  };
+
+  private handleContextMenu = (event: MouseEvent) => {
+    event.preventDefault();
+  };
+
+  private handlePointerLockChange = () => {
+    this.isPointerLocked = document.pointerLockElement === this.domElement;
+  };
+
+  private handleBlur = () => {
+    this.keys.clear();
+    this.mouseButtons.clear();
+    this.isDragging = false;
+    this.lookX = 0;
+    this.lookY = 0;
+    this.jumpPressed = false;
+    this.weaponNext = false;
+    this.weaponPrevious = false;
+    this.weaponSlot = null;
+  };
+
+  private async requestPointerLock() {
+    if (!this.domElement.requestPointerLock || this.isPointerLocked) {
+      return;
+    }
+
+    try {
+      await this.domElement.requestPointerLock();
+    } catch {
+      // Embedded browser surfaces may reject pointer lock; drag-look still works.
+    }
+  }
+}
+
+function shouldPreventKeyDefault(code: string) {
+  return (
+    MOVEMENT_KEYS.has(code) ||
+    SPRINT_KEYS.has(code) ||
+    CROUCH_KEYS.has(code) ||
+    WEAPON_SLOT_KEYS.has(code) ||
+    code === 'Space' ||
+    code === 'KeyE' ||
+    code === 'KeyQ'
+  );
+}

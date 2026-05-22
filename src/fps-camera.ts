@@ -1,69 +1,109 @@
 import * as THREE from 'three';
+import type { InputSnapshot } from './input';
+import type { PlayerFrameState } from './player-physics';
 
-const MOVEMENT_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight']);
+const DEFAULT_FOV = 70;
+const DEFAULT_HEIGHT = 1.7;
+const DEFAULT_LOOK_SENSITIVITY = 0.002;
+const LANDING_DIP_MAX = 0.09;
+const MAX_PITCH = Math.PI / 2 - 0.02;
+const MIN_PITCH = -Math.PI / 2 + 0.02;
+const VIEW_BOB_PITCH_SCALE = 0.018;
+const VIEW_BOB_ROLL_SCALE = 0.012;
+const VIEW_BOB_VERTICAL_SCALE = 0.045;
+const VIEW_BOB_SPEED_REFERENCE = 9;
 
 export type FpsCameraOptions = {
-  domElement: HTMLElement;
+  fov?: number;
   height?: number;
   lookSensitivity?: number;
+  maxPitch?: number;
+  minPitch?: number;
   startPosition?: THREE.Vector3;
-  sprintSpeed?: number;
-  walkSpeed?: number;
+};
+
+export type ViewFrameState = {
+  origin: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  yaw: number;
+  pitch: number;
+  viewBobOffset: THREE.Vector3;
+  viewBobAngles: THREE.Euler;
+  recoilAngles: THREE.Euler;
 };
 
 export class FpsCamera {
   readonly camera: THREE.PerspectiveCamera;
   readonly object = new THREE.Object3D();
 
-  private readonly domElement: HTMLElement;
-  private readonly forward = new THREE.Vector3();
-  private readonly keys = new Set<string>();
-  private readonly moveDirection = new THREE.Vector3();
-  private readonly right = new THREE.Vector3();
-
-  private isDragging = false;
-  private isPointerLocked = false;
-
-  private readonly height: number;
   private readonly lookSensitivity: number;
-  private readonly sprintSpeed: number;
-  private readonly walkSpeed: number;
+  private readonly maxPitch: number;
+  private readonly minPitch: number;
+  private readonly recoilAngles = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly recoilStartAngles = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly viewBobAngles = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly viewBobOffset = new THREE.Vector3();
+  private readonly viewFrame: ViewFrameState = createViewFrameState();
 
-  constructor(options: FpsCameraOptions) {
-    this.domElement = options.domElement;
-    this.height = options.height ?? 1.7;
-    this.lookSensitivity = options.lookSensitivity ?? 0.002;
-    this.sprintSpeed = options.sprintSpeed ?? 9;
-    this.walkSpeed = options.walkSpeed ?? 5.5;
+  private pitch = 0;
+  private recoilDuration = 0;
+  private recoilElapsed = 0;
+  private yawValue = 0;
 
-    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 5000);
+  constructor(options: FpsCameraOptions = {}) {
+    const height = options.height ?? DEFAULT_HEIGHT;
+
+    this.lookSensitivity = options.lookSensitivity ?? DEFAULT_LOOK_SENSITIVITY;
+    this.minPitch = options.minPitch ?? MIN_PITCH;
+    this.maxPitch = options.maxPitch ?? MAX_PITCH;
+
+    this.camera = new THREE.PerspectiveCamera(
+      options.fov ?? DEFAULT_FOV,
+      window.innerWidth / window.innerHeight,
+      0.01,
+      5000,
+    );
     this.camera.rotation.order = 'YXZ';
 
-    this.object.position.copy(options.startPosition ?? new THREE.Vector3(0, this.height, 8));
+    this.object.position.copy(options.startPosition ?? new THREE.Vector3(0, height, 8));
     this.object.add(this.camera);
-
-    this.bindEvents();
   }
 
-  dispose() {
-    window.removeEventListener('keydown', this.handleKeyDown);
-    window.removeEventListener('keyup', this.handleKeyUp);
-    window.removeEventListener('mouseup', this.handleMouseUp);
-    window.removeEventListener('mousemove', this.handleMouseMove);
-    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
-    this.domElement.removeEventListener('mousedown', this.handleMouseDown);
+  dispose() {}
+
+  get yaw() {
+    return this.yawValue;
+  }
+
+  addRecoil(angles: THREE.Euler, duration: number) {
+    this.recoilStartAngles.copy(angles);
+    this.recoilDuration = Math.max(duration, 0);
+    this.recoilElapsed = 0;
+
+    if (this.recoilDuration === 0) {
+      this.recoilAngles.set(0, 0, 0, 'YXZ');
+    }
+  }
+
+  getViewFrame(target = createViewFrameState()): ViewFrameState {
+    target.origin.copy(this.viewFrame.origin);
+    target.quaternion.copy(this.viewFrame.quaternion);
+    target.yaw = this.viewFrame.yaw;
+    target.pitch = this.viewFrame.pitch;
+    target.viewBobOffset.copy(this.viewFrame.viewBobOffset);
+    target.viewBobAngles.copy(this.viewFrame.viewBobAngles);
+    target.recoilAngles.copy(this.viewFrame.recoilAngles);
+
+    return target;
   }
 
   lookAt(target: THREE.Vector3) {
     const offset = target.clone().sub(this.object.position);
     const horizontalDistance = Math.hypot(offset.x, offset.z);
 
-    this.object.rotation.y = Math.atan2(-offset.x, -offset.z);
-    this.camera.rotation.x = THREE.MathUtils.clamp(
-      Math.atan2(offset.y, horizontalDistance),
-      -Math.PI / 2 + 0.02,
-      Math.PI / 2 - 0.02,
-    );
+    this.yawValue = Math.atan2(-offset.x, -offset.z);
+    this.pitch = THREE.MathUtils.clamp(Math.atan2(offset.y, horizontalDistance), this.minPitch, this.maxPitch);
+    this.applyCameraTransform();
     this.camera.updateProjectionMatrix();
   }
 
@@ -72,94 +112,88 @@ export class FpsCamera {
     this.camera.updateProjectionMatrix();
   }
 
-  update(delta: number) {
-    const forwardAmount = Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS'));
-    const rightAmount = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'));
+  update(delta: number, input: InputSnapshot, playerFrame: PlayerFrameState): ViewFrameState {
+    this.yawValue -= input.lookX * this.lookSensitivity;
+    this.pitch = THREE.MathUtils.clamp(
+      this.pitch - input.lookY * this.lookSensitivity,
+      this.minPitch,
+      this.maxPitch,
+    );
 
-    this.moveDirection.set(rightAmount, 0, forwardAmount);
+    this.updateViewBob(playerFrame);
+    this.updateRecoil(delta);
 
-    if (this.moveDirection.lengthSq() === 0) {
-      return;
-    }
+    this.object.position.copy(playerFrame.position).add(this.viewBobOffset);
+    this.applyCameraTransform();
+    this.object.updateMatrixWorld(true);
 
-    this.moveDirection.normalize();
+    this.viewFrame.origin.copy(this.object.position);
+    this.camera.getWorldQuaternion(this.viewFrame.quaternion);
+    this.viewFrame.yaw = this.yawValue;
+    this.viewFrame.pitch = this.pitch;
+    this.viewFrame.viewBobOffset.copy(this.viewBobOffset);
+    this.viewFrame.viewBobAngles.copy(this.viewBobAngles);
+    this.viewFrame.recoilAngles.copy(this.recoilAngles);
 
-    const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? this.sprintSpeed : this.walkSpeed;
-    const yaw = this.object.rotation.y;
-
-    this.forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-    this.right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-
-    this.object.position.addScaledVector(this.forward, this.moveDirection.z * speed * delta);
-    this.object.position.addScaledVector(this.right, this.moveDirection.x * speed * delta);
-    this.object.position.y = this.height;
+    return this.getViewFrame();
   }
 
-  private bindEvents() {
-    window.addEventListener('keydown', this.handleKeyDown);
-    window.addEventListener('keyup', this.handleKeyUp);
-    window.addEventListener('mouseup', this.handleMouseUp);
-    window.addEventListener('mousemove', this.handleMouseMove);
-    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
-    this.domElement.addEventListener('mousedown', this.handleMouseDown);
+  private applyCameraTransform() {
+    this.object.rotation.y = this.yawValue;
+    this.camera.rotation.x = this.pitch + this.viewBobAngles.x + this.recoilAngles.x;
+    this.camera.rotation.y = this.recoilAngles.y;
+    this.camera.rotation.z = this.viewBobAngles.z + this.recoilAngles.z;
   }
 
-  private handleKeyDown = (event: KeyboardEvent) => {
-    if (MOVEMENT_KEYS.has(event.code)) {
-      event.preventDefault();
-    }
-
-    this.keys.add(event.code);
-  };
-
-  private handleKeyUp = (event: KeyboardEvent) => {
-    this.keys.delete(event.code);
-  };
-
-  private handleMouseDown = (event: MouseEvent) => {
-    if (event.button !== 0) {
+  private updateRecoil(delta: number) {
+    if (this.recoilDuration === 0) {
       return;
     }
 
-    this.isDragging = true;
-    void this.requestPointerLock();
-  };
+    this.recoilElapsed += delta;
 
-  private handleMouseUp = () => {
-    this.isDragging = false;
-  };
+    const remaining = THREE.MathUtils.clamp(1 - this.recoilElapsed / this.recoilDuration, 0, 1);
+    const scale = remaining * remaining;
 
-  private handleMouseMove = (event: MouseEvent) => {
-    if (!this.isPointerLocked && !this.isDragging) {
-      return;
-    }
+    this.recoilAngles.set(
+      this.recoilStartAngles.x * scale,
+      this.recoilStartAngles.y * scale,
+      this.recoilStartAngles.z * scale,
+      'YXZ',
+    );
 
-    this.rotate(event.movementX, event.movementY);
-  };
-
-  private handlePointerLockChange = () => {
-    this.isPointerLocked = document.pointerLockElement === this.domElement;
-  };
-
-  private async requestPointerLock() {
-    if (!this.domElement.requestPointerLock || this.isPointerLocked) {
-      return;
-    }
-
-    try {
-      await this.domElement.requestPointerLock();
-    } catch {
-      // Embedded browser surfaces may reject pointer lock; drag-look still works.
+    if (remaining === 0) {
+      this.recoilDuration = 0;
+      this.recoilElapsed = 0;
+      this.recoilAngles.set(0, 0, 0, 'YXZ');
     }
   }
 
-  private rotate(movementX: number, movementY: number) {
-    this.object.rotation.y -= movementX * this.lookSensitivity;
-    this.camera.rotation.x = THREE.MathUtils.clamp(
-      this.camera.rotation.x - movementY * this.lookSensitivity,
-      -Math.PI / 2 + 0.02,
-      Math.PI / 2 - 0.02,
+  private updateViewBob(playerFrame: PlayerFrameState) {
+    const speedFraction = THREE.MathUtils.clamp(playerFrame.horizontalSpeed / VIEW_BOB_SPEED_REFERENCE, 0, 1);
+    const bobAmount = playerFrame.bobSin * speedFraction;
+    const rollSign = Math.sin(playerFrame.bobPhase) >= 0 ? 1 : -1;
+
+    this.viewBobOffset.set(0, bobAmount * VIEW_BOB_VERTICAL_SCALE, 0);
+    this.viewBobOffset.y -= playerFrame.landingImpulse * LANDING_DIP_MAX;
+
+    this.viewBobAngles.set(
+      bobAmount * VIEW_BOB_PITCH_SCALE,
+      0,
+      rollSign * bobAmount * VIEW_BOB_ROLL_SCALE,
+      'YXZ',
     );
   }
 }
 
+function createViewFrameState(): ViewFrameState {
+  return {
+    origin: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(),
+    yaw: 0,
+    pitch: 0,
+    viewBobOffset: new THREE.Vector3(),
+    viewBobAngles: new THREE.Euler(0, 0, 0, 'YXZ'),
+    recoilAngles: new THREE.Euler(0, 0, 0, 'YXZ'),
+  };
+}
