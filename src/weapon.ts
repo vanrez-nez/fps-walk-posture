@@ -1,10 +1,15 @@
 import * as THREE from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { color, float, matcapUV, max, texture, vec3 } from 'three/tsl';
 import type { ViewFrameState } from './fps-camera';
 import type { WeaponCycleOffset } from './weapon-cycle';
 
 const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const DEFAULT_BASE_ROTATION = new THREE.Euler(0, Math.PI, 0, 'YXZ');
+const DEFAULT_MATCAP_COLOR = 0xdfe8f5;
+const DEFAULT_MATCAP_HIGHLIGHT_THRESHOLD = 0.46;
+const DEFAULT_MATCAP_INTENSITY = 0.48;
 const DEFAULT_TARGET_SIZE = 0.48;
 const IDLE_BREATH_BASE_RATE = 0.42;
 const IDLE_BREATH_FADE_IN_RATE = 2.8;
@@ -21,6 +26,7 @@ const MAX_TURN_RESPONSE_FRAMES = 64;
 const MIN_MOVEMENT_LAG_DURATION = 0.001;
 const MIN_SPEED_REFERENCE = 0.01;
 const MIN_TURN_RESPONSE_FRAMES = 1;
+const PROCEDURAL_MATCAP_SIZE = 128;
 
 const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
   bobLateralScale: 0.035,
@@ -77,7 +83,17 @@ export type WeaponOptions = {
   baseOffset?: THREE.Vector3;
   baseRotation?: THREE.Euler;
   baseScale?: number;
+  matcap?: Partial<WeaponMatcapOptions>;
   presentationTuning?: Partial<WeaponPresentationTuning>;
+};
+
+export type WeaponMatcapOptions = {
+  color: THREE.ColorRepresentation;
+  enabled: boolean;
+  highlightThreshold: number;
+  intensity: number;
+  texture?: THREE.Texture;
+  textureUrl?: string;
 };
 
 export type WeaponPresentationFrame = {
@@ -115,6 +131,9 @@ export class Weapon {
   private readonly modelRotation = new THREE.Quaternion();
   private readonly movementLag = new THREE.Vector3();
   private readonly movementLagEvents = createMovementLagEvents();
+  private readonly matcapMaterials: THREE.Material[] = [];
+  private readonly textureLoader = new THREE.TextureLoader();
+  private readonly weaponMeshes: THREE.Mesh[] = [];
   private readonly debugRawTurnLagEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly debugTurnLagEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly targetSize: number;
@@ -123,6 +142,9 @@ export class Weapon {
   private readonly url: string;
   private baseScale: number;
   private hasPreviousViewAngles = false;
+  private matcapOptions: WeaponMatcapOptions;
+  private matcapTexture: THREE.Texture | null = null;
+  private ownsMatcapTexture = false;
   private movementLagEventCount = 0;
   private nextMovementLagEvent = 0;
   private presentationTuning: WeaponPresentationTuning;
@@ -140,6 +162,7 @@ export class Weapon {
     this.baseOffset = options.baseOffset?.clone() ?? DEFAULT_BASE_OFFSET.clone();
     this.baseRotation = options.baseRotation?.clone() ?? DEFAULT_BASE_ROTATION.clone();
     this.baseScale = options.baseScale ?? 1;
+    this.matcapOptions = createMatcapOptions(options.matcap);
     this.presentationTuning = createPresentationTuning(options.presentationTuning);
     this.targetSize = options.targetSize ?? DEFAULT_TARGET_SIZE;
     this.url = options.url;
@@ -151,16 +174,28 @@ export class Weapon {
     const gltf = await this.loader.loadAsync(this.url);
     const model = gltf.scene;
 
+    this.weaponMeshes.length = 0;
+    this.disposeMatcapMaterials();
+
     model.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         child.castShadow = true;
         child.receiveShadow = true;
+        child.userData.weaponPbrMaterial = child.material;
+        this.weaponMeshes.push(child);
       }
     });
 
+    this.applyMatcapMaterials();
     this.normalizeViewModel(model);
     this.object.clear();
     this.object.add(model);
+  }
+
+  dispose() {
+    this.restorePbrMaterials();
+    this.disposeMatcapMaterials();
+    this.disposeMatcapMaterial();
   }
 
   getCenter(target = new THREE.Vector3()) {
@@ -181,6 +216,10 @@ export class Weapon {
 
   getPresentationTuning(): WeaponPresentationTuning {
     return { ...this.presentationTuning };
+  }
+
+  getMatcapOptions(): WeaponMatcapOptions {
+    return { ...this.matcapOptions };
   }
 
   getDebugState(): WeaponDebugState {
@@ -211,6 +250,22 @@ export class Weapon {
   setBaseScale(scale: number) {
     this.baseScale = Math.max(scale, 0.01);
     this.object.scale.setScalar(this.baseScale);
+  }
+
+  setMatcapOptions(options: Partial<WeaponMatcapOptions>) {
+    const previousTexture = this.matcapOptions.texture;
+    const previousTextureUrl = this.matcapOptions.textureUrl;
+
+    this.matcapOptions = createMatcapOptions({
+      ...this.matcapOptions,
+      ...options,
+    });
+
+    if (previousTexture !== this.matcapOptions.texture || previousTextureUrl !== this.matcapOptions.textureUrl) {
+      this.disposeMatcapMaterial();
+    }
+
+    this.applyMatcapMaterials();
   }
 
   setPresentationTuning(tuning: Partial<WeaponPresentationTuning>) {
@@ -255,6 +310,88 @@ export class Weapon {
 
     model.scale.multiplyScalar(scale);
     model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+  }
+
+  private applyMatcapMaterials() {
+    this.restorePbrMaterials();
+    this.disposeMatcapMaterials();
+
+    if (!this.matcapOptions.enabled || this.matcapOptions.intensity <= 0) {
+      return;
+    }
+
+    for (const mesh of this.weaponMeshes) {
+      const sourceMaterial = getWeaponPbrMaterial(mesh);
+      mesh.material = Array.isArray(sourceMaterial)
+        ? sourceMaterial.map((material) => this.createPbrMatcapMaterial(material))
+        : this.createPbrMatcapMaterial(sourceMaterial);
+    }
+  }
+
+  private createPbrMatcapMaterial(source: THREE.Material) {
+    if (!isStandardLikeMaterial(source)) {
+      return source;
+    }
+
+    const material = new MeshStandardNodeMaterial();
+    copyStandardMaterial(source, material);
+    material.name = source.name ? `${source.name}-matcap` : 'weapon-pbr-matcap';
+    material.emissiveNode = createMatcapHighlightNode(
+      this.getMatcapTexture(),
+      this.matcapOptions,
+    );
+
+    this.matcapMaterials.push(material);
+
+    return material;
+  }
+
+  private disposeMatcapMaterials() {
+    for (const material of this.matcapMaterials) {
+      material.dispose();
+    }
+
+    this.matcapMaterials.length = 0;
+  }
+
+  private getMatcapTexture() {
+    if (this.matcapTexture !== null) {
+      return this.matcapTexture;
+    }
+
+    if (this.matcapOptions.texture !== undefined) {
+      this.matcapTexture = this.matcapOptions.texture;
+      this.ownsMatcapTexture = false;
+      return this.matcapTexture;
+    }
+
+    if (this.matcapOptions.textureUrl !== undefined) {
+      this.matcapTexture = this.textureLoader.load(this.matcapOptions.textureUrl);
+      configureMatcapTexture(this.matcapTexture);
+      this.ownsMatcapTexture = true;
+      return this.matcapTexture;
+    }
+
+    this.matcapTexture = createProceduralMatcapTexture();
+    this.ownsMatcapTexture = true;
+
+    return this.matcapTexture;
+  }
+
+  private disposeMatcapMaterial() {
+    if (this.ownsMatcapTexture) {
+      this.matcapTexture?.dispose();
+    }
+
+    this.matcapTexture = null;
+    this.ownsMatcapTexture = false;
+  }
+
+  private restorePbrMaterials() {
+    for (const mesh of this.weaponMeshes) {
+      const material = getWeaponPbrMaterial(mesh);
+      mesh.material = material;
+    }
   }
 
   private updateCameraAxes(viewQuaternion: THREE.Quaternion) {
@@ -437,6 +574,160 @@ function createPresentationTuning(tuning: Partial<WeaponPresentationTuning> = {}
   };
 }
 
+function createMatcapOptions(options: Partial<WeaponMatcapOptions> = {}): WeaponMatcapOptions {
+  return {
+    color: options.color ?? DEFAULT_MATCAP_COLOR,
+    enabled: options.enabled ?? true,
+    highlightThreshold: THREE.MathUtils.clamp(
+      finiteOrDefault(options.highlightThreshold, DEFAULT_MATCAP_HIGHLIGHT_THRESHOLD),
+      0,
+      0.95,
+    ),
+    intensity: THREE.MathUtils.clamp(
+      finiteOrDefault(options.intensity, DEFAULT_MATCAP_INTENSITY),
+      0,
+      1,
+    ),
+    texture: options.texture,
+    textureUrl: options.textureUrl,
+  };
+}
+
+function createMatcapHighlightNode(matcapTexture: THREE.Texture, options: WeaponMatcapOptions) {
+  const threshold = options.highlightThreshold;
+  const highlightRange = Math.max(1 - threshold, Number.EPSILON);
+  const matcapSample = texture(matcapTexture, matcapUV).rgb;
+  const matcapHighlight = max(matcapSample.sub(float(threshold)), vec3(0)).div(float(highlightRange));
+  const matcapColor = new THREE.Color(options.color);
+
+  return matcapHighlight
+    .mul(color(matcapColor))
+    .mul(float(options.intensity));
+}
+
+function copyStandardMaterial(source: THREE.Material, target: MeshStandardNodeMaterial) {
+  const sourcePbr = source as THREE.MeshStandardMaterial;
+  const targetPbr = target as MeshStandardNodeMaterial & THREE.MeshStandardMaterial;
+
+  targetPbr.name = sourcePbr.name;
+  targetPbr.blending = sourcePbr.blending;
+  targetPbr.side = sourcePbr.side;
+  targetPbr.vertexColors = sourcePbr.vertexColors;
+  targetPbr.opacity = sourcePbr.opacity;
+  targetPbr.transparent = sourcePbr.transparent;
+  targetPbr.depthFunc = sourcePbr.depthFunc;
+  targetPbr.depthTest = sourcePbr.depthTest;
+  targetPbr.depthWrite = sourcePbr.depthWrite;
+  targetPbr.alphaTest = sourcePbr.alphaTest;
+  targetPbr.alphaHash = sourcePbr.alphaHash;
+  targetPbr.alphaToCoverage = sourcePbr.alphaToCoverage;
+  targetPbr.premultipliedAlpha = sourcePbr.premultipliedAlpha;
+  targetPbr.forceSinglePass = sourcePbr.forceSinglePass;
+  targetPbr.colorWrite = sourcePbr.colorWrite;
+  targetPbr.toneMapped = sourcePbr.toneMapped;
+  targetPbr.dithering = sourcePbr.dithering;
+  targetPbr.shadowSide = sourcePbr.shadowSide;
+  targetPbr.polygonOffset = sourcePbr.polygonOffset;
+  targetPbr.polygonOffsetFactor = sourcePbr.polygonOffsetFactor;
+  targetPbr.polygonOffsetUnits = sourcePbr.polygonOffsetUnits;
+  targetPbr.visible = sourcePbr.visible;
+
+  targetPbr.color.copy(sourcePbr.color);
+  targetPbr.roughness = sourcePbr.roughness;
+  targetPbr.metalness = sourcePbr.metalness;
+  targetPbr.map = sourcePbr.map;
+  targetPbr.lightMap = sourcePbr.lightMap;
+  targetPbr.lightMapIntensity = sourcePbr.lightMapIntensity;
+  targetPbr.aoMap = sourcePbr.aoMap;
+  targetPbr.aoMapIntensity = sourcePbr.aoMapIntensity;
+  targetPbr.emissive.copy(sourcePbr.emissive);
+  targetPbr.emissiveMap = sourcePbr.emissiveMap;
+  targetPbr.emissiveIntensity = sourcePbr.emissiveIntensity;
+  targetPbr.bumpMap = sourcePbr.bumpMap;
+  targetPbr.bumpScale = sourcePbr.bumpScale;
+  targetPbr.normalMap = sourcePbr.normalMap;
+  targetPbr.normalMapType = sourcePbr.normalMapType;
+  targetPbr.normalScale.copy(sourcePbr.normalScale);
+  targetPbr.displacementMap = sourcePbr.displacementMap;
+  targetPbr.displacementScale = sourcePbr.displacementScale;
+  targetPbr.displacementBias = sourcePbr.displacementBias;
+  targetPbr.roughnessMap = sourcePbr.roughnessMap;
+  targetPbr.metalnessMap = sourcePbr.metalnessMap;
+  targetPbr.alphaMap = sourcePbr.alphaMap;
+  targetPbr.envMap = sourcePbr.envMap;
+  targetPbr.envMapRotation.copy(sourcePbr.envMapRotation);
+  targetPbr.envMapIntensity = sourcePbr.envMapIntensity;
+  targetPbr.flatShading = sourcePbr.flatShading;
+  targetPbr.fog = sourcePbr.fog;
+  targetPbr.userData = { ...sourcePbr.userData };
+}
+
+function createProceduralMatcapTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = PROCEDURAL_MATCAP_SIZE;
+  canvas.height = PROCEDURAL_MATCAP_SIZE;
+
+  const context = canvas.getContext('2d');
+
+  if (context === null) {
+    throw new Error('Unable to create weapon matcap texture.');
+  }
+
+  const image = context.createImageData(PROCEDURAL_MATCAP_SIZE, PROCEDURAL_MATCAP_SIZE);
+  const lastPixel = PROCEDURAL_MATCAP_SIZE - 1;
+
+  for (let y = 0; y < PROCEDURAL_MATCAP_SIZE; y += 1) {
+    for (let x = 0; x < PROCEDURAL_MATCAP_SIZE; x += 1) {
+      const nx = (x / lastPixel) * 2 - 1;
+      const ny = (y / lastPixel) * 2 - 1;
+      const radiusSq = nx * nx + ny * ny;
+      const nz = Math.sqrt(Math.max(1 - radiusSq, 0));
+      const facing = THREE.MathUtils.clamp(nz, 0, 1);
+      const rim = Math.pow(1 - facing, 2.6) * 0.2;
+      const broadHighlight = Math.pow(Math.max(nx * -0.25 + ny * -0.35 + nz * 0.9, 0), 5) * 0.42;
+      const sharpHighlight = Math.pow(Math.max(nx * -0.45 + ny * -0.58 + nz * 0.68, 0), 32) * 1.15;
+      const lowerReflection = Math.pow(Math.max(nx * 0.35 + ny * 0.72 + nz * 0.3, 0), 8) * 0.24;
+      const shade = THREE.MathUtils.clamp(0.02 + facing * 0.18 + rim + broadHighlight + sharpHighlight + lowerReflection, 0, 1);
+      const value = Math.round(shade * 255);
+      const index = (y * PROCEDURAL_MATCAP_SIZE + x) * 4;
+
+      image.data[index] = value;
+      image.data[index + 1] = value;
+      image.data[index + 2] = value;
+      image.data[index + 3] = 255;
+    }
+  }
+
+  context.putImageData(image, 0, 0);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  configureMatcapTexture(texture);
+  texture.name = 'procedural-weapon-matcap';
+
+  return texture;
+}
+
+function configureMatcapTexture(texture: THREE.Texture) {
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+}
+
+function getWeaponPbrMaterial(mesh: THREE.Mesh): THREE.Material | THREE.Material[] {
+  const material = mesh.userData.weaponPbrMaterial as THREE.Material | THREE.Material[] | undefined;
+
+  return material ?? mesh.material;
+}
+
+function isStandardLikeMaterial(material: THREE.Material): material is THREE.MeshStandardMaterial {
+  const candidate = material as THREE.MeshStandardMaterial & {
+    isMeshPhysicalMaterial?: boolean;
+    isMeshStandardMaterial?: boolean;
+  };
+
+  return candidate.isMeshStandardMaterial === true || candidate.isMeshPhysicalMaterial === true;
+}
+
 function angleDelta(from: number, to: number) {
   return Math.atan2(Math.sin(from - to), Math.cos(from - to));
 }
@@ -458,8 +749,8 @@ function createMovementLagEvents(): MovementLagEvent[] {
   }));
 }
 
-function finiteOrDefault(value: number, fallback: number) {
-  return Number.isFinite(value) ? value : fallback;
+function finiteOrDefault(value: number | undefined, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function nonNegativeOrDefault(value: number, fallback: number) {

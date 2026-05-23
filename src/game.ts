@@ -8,15 +8,21 @@ import { Skybox } from './skybox';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
+import type { PointLightTheatreHelper } from './point-light-theatre-helpers';
 import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
 import type { PostEffectsOptions } from './post-effects';
 
+const ENABLE_POINT_LIGHT_THEATRE_HELPER = true;
 const ENABLE_WEAPON_THEATRE_HELPERS = false;
 const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
 const MODEL_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const MODEL_BASE_ROTATION = new THREE.Euler(0, -Math.PI / 2, 0, 'YXZ');
 const MODEL_BASE_SCALE = 1;
+const MODEL_MATCAP_COLOR = 0xdfe8f5;
+const MODEL_MATCAP_ENABLED = true;
+const MODEL_MATCAP_INTENSITY = 0.28;
+const MODEL_MATCAP_URL = '/assets/textures/matcap/metallic.png';
 const GLOBAL_LIGHT_COLOR = 0xf3f7ff;
 const GLOBAL_LIGHT_GROUND_COLOR = 0x4c5047;
 const GLOBAL_LIGHT_INTENSITY = 0.1;
@@ -89,6 +95,12 @@ export class Game {
     baseOffset: MODEL_BASE_OFFSET,
     baseRotation: MODEL_BASE_ROTATION,
     baseScale: MODEL_BASE_SCALE,
+    matcap: {
+      color: MODEL_MATCAP_COLOR,
+      enabled: MODEL_MATCAP_ENABLED,
+      intensity: MODEL_MATCAP_INTENSITY,
+      textureUrl: MODEL_MATCAP_URL,
+    },
   });
   private readonly weaponCycle = new BasicWeaponCycleController();
   private readonly weaponCycleOffset: WeaponCycleOffset = {
@@ -100,6 +112,7 @@ export class Game {
   private frameId = 0;
   private isDisposed = false;
   private lastFrameTime = performance.now();
+  private pointLightTheatreHelper: PointLightTheatreHelper | null = null;
   private postEffects: import('./post-effects').PostEffects | null = null;
   private resizeInfoTimeout = 0;
   private readonly viewportInfo = document.createElement('div');
@@ -138,6 +151,7 @@ export class Game {
     window.addEventListener('resize', this.handleResize);
 
     void this.loadWeapon();
+    void this.loadPointLightTheatreHelper();
     void this.loadWeaponTheatreHelpers();
     void this.startRenderer();
   }
@@ -149,9 +163,11 @@ export class Game {
     window.removeEventListener('resize', this.handleResize);
     this.inputController.dispose();
     this.fpsCamera.dispose();
+    this.pointLightTheatreHelper?.dispose();
     this.weaponTheatreHelper?.dispose();
     this.skybox.dispose();
     this.terrain.dispose();
+    this.weapon.dispose();
     this.postEffects?.dispose();
     this.stats.dom.remove();
     this.viewportInfo.remove();
@@ -296,6 +312,20 @@ export class Game {
     } catch (error) {
       console.error('Failed to load weapon model:', error);
     }
+  }
+
+  private async loadPointLightTheatreHelper() {
+    if (!ENABLE_POINT_LIGHT_THEATRE_HELPER) {
+      return;
+    }
+
+    const { createPointLightTheatreHelper } = await import('./point-light-theatre-helpers');
+
+    if (this.isDisposed) {
+      return;
+    }
+
+    this.pointLightTheatreHelper = await createPointLightTheatreHelper({ light: this.playerLight });
   }
 
   private async loadWeaponTheatreHelpers() {
