@@ -5,6 +5,7 @@ import { FpsCamera } from './fps-camera';
 import { InputController } from './input';
 import { PlayerPhysics } from './player-physics';
 import { Skybox } from './skybox';
+import { SoundManager } from './sound-manager';
 import { ScrollSnapInput } from './scroll-snap-input';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
@@ -19,7 +20,7 @@ import type { PostEffectsOptions } from './post-effects';
 import type { ViewFrameState } from './fps-camera';
 
 const ENABLE_LIGHTING_THEATRE_HELPER = false;
-const ENABLE_WEAPON_THEATRE_HELPERS = true;
+const ENABLE_WEAPON_THEATRE_HELPERS = false;
 const GLOBAL_LIGHT_COLOR = 0xf3f7ff;
 const GLOBAL_LIGHT_GROUND_COLOR = 0x4c5047;
 const GLOBAL_LIGHT_INTENSITY = 0.05;
@@ -76,6 +77,7 @@ export class Game {
   private readonly renderer: WebGPURenderer;
   private readonly scene = new THREE.Scene();
   private readonly scrollSnapInput: ScrollSnapInput;
+  private readonly soundManager: SoundManager;
   private readonly skybox = new Skybox({
     fallbackColor: SKYBOX_FALLBACK_COLOR,
     radius: SKYBOX_RADIUS,
@@ -138,14 +140,17 @@ export class Game {
     this.scrollSnapInput = new ScrollSnapInput({ host: this.app });
     this.inputController = new InputController(this.scrollSnapInput.element, this.scrollSnapInput);
     this.fpsCamera = new FpsCamera();
+    this.soundManager = new SoundManager({ listenerParent: this.fpsCamera.camera });
     this.fpsCamera.camera.layers.set(DEFAULT_RENDER_LAYER);
     this.playerLight.position.copy(PLAYER_LIGHT_OFFSET);
 
     this.app.dataset.modelLoaded = 'false';
+    this.app.dataset.audioLoaded = 'false';
     this.app.dataset.cameraMode = 'fps';
 
     this.addLighting();
     this.scene.add(this.fpsCamera.object);
+    this.scene.add(this.soundManager.object);
     this.scene.add(this.skybox.object);
     this.scene.add(this.terrain.object);
     for (const weapon of this.weapons) {
@@ -156,6 +161,7 @@ export class Game {
     window.addEventListener('resize', this.handleResize);
 
     void this.loadWeapons();
+    void this.loadAudio();
     void this.loadLightingTheatreHelper();
     void this.loadWeaponTheatreHelpers();
     void this.startRenderer();
@@ -171,6 +177,7 @@ export class Game {
     this.fpsCamera.dispose();
     this.lightingTheatreHelper?.dispose();
     this.weaponTheatreHelper?.dispose();
+    this.soundManager.dispose();
     this.skybox.dispose();
     this.terrain.dispose();
     for (const weapon of this.weapons) {
@@ -276,6 +283,10 @@ export class Game {
       this.setActiveWeaponSlot(cycleState.currentSlot);
     }
 
+    this.soundManager.updateFootsteps(playerFrame, {
+      bobFrequencyScale: this.activeWeapon.getBobFrequencyScale(),
+    });
+
     this.activeWeapon.update(
       delta,
       {
@@ -340,6 +351,15 @@ export class Game {
       this.app.dataset.modelLoaded = 'true';
     } catch (error) {
       console.error('Failed to load weapon model:', error);
+    }
+  }
+
+  private async loadAudio() {
+    try {
+      await this.soundManager.loadSteps();
+      this.app.dataset.audioLoaded = 'true';
+    } catch (error) {
+      console.error('Failed to load step sounds:', error);
     }
   }
 
