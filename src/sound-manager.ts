@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PlayerFrameState } from './player-physics';
+import type { WeaponMechanicEvent } from './weapon-mechanics';
 
 const DEFAULT_GLOBAL_POOL_SIZE = 8;
 const DEFAULT_POSITIONAL_POOL_SIZE = 12;
@@ -13,6 +14,10 @@ const DEFAULT_STEP_SOUND_URLS = [
   '/assets/audio/steps/step-4.ogg',
   '/assets/audio/steps/step-5.ogg',
 ] as const;
+const DEFAULT_WEAPON_SOUND_URLS = {
+  fire: '/assets/audio/weapons/sample-fire.ogg',
+  reload: '/assets/audio/weapons/reload.ogg',
+} as const;
 const MIN_ACTIVE_BOB_FADE = 0.05;
 const MIN_ACTIVE_STEP_SPEED = 0.2;
 const TAU = Math.PI * 2;
@@ -23,6 +28,7 @@ export type SoundManagerOptions = {
   masterVolume?: number;
   positionalPoolSize?: number;
   steps?: Partial<StepSoundOptions>;
+  weapons?: Partial<WeaponSoundOptions>;
 };
 
 export type StepSoundOptions = {
@@ -41,6 +47,16 @@ export type StepSoundOptions = {
 
 export type FootstepSyncOptions = {
   bobFrequencyScale?: number;
+};
+
+export type WeaponSoundOptions = {
+  detuneJitterCents: number;
+  enabled: boolean;
+  firePlaybackRateJitter: number;
+  fireUrl: string;
+  fireVolume: number;
+  reloadUrl: string;
+  reloadVolume: number;
 };
 
 export type OneShotSoundOptions = {
@@ -68,6 +84,7 @@ export class SoundManager {
   private readonly positionalPoolSize: number;
   private readonly stepOptions: StepSoundOptions;
   private readonly stepPosition = new THREE.Vector3();
+  private readonly weaponOptions: WeaponSoundOptions;
 
   private globalPoolCursor = 0;
   private hasPreviousStepPhase = false;
@@ -77,6 +94,8 @@ export class SoundManager {
   private stepBuffers: AudioBuffer[] = [];
   private lastStepBufferIndex = -1;
   private lastStepTime = Number.NEGATIVE_INFINITY;
+  private weaponFireBuffer: AudioBuffer | null = null;
+  private weaponReloadBuffer: AudioBuffer | null = null;
 
   constructor({
     globalPoolSize = DEFAULT_GLOBAL_POOL_SIZE,
@@ -84,11 +103,13 @@ export class SoundManager {
     masterVolume = 1,
     positionalPoolSize = DEFAULT_POSITIONAL_POOL_SIZE,
     steps,
+    weapons,
   }: SoundManagerOptions) {
     this.globalPoolSize = Math.max(1, Math.trunc(globalPoolSize));
     this.listenerParent = listenerParent;
     this.positionalPoolSize = Math.max(1, Math.trunc(positionalPoolSize));
     this.stepOptions = createStepOptions(steps);
+    this.weaponOptions = createWeaponOptions(weapons);
 
     this.object.name = 'sound-manager';
     this.listener.name = 'audio-listener';
@@ -100,6 +121,25 @@ export class SoundManager {
 
   async loadSteps() {
     this.stepBuffers = await Promise.all(this.stepOptions.urls.map((url) => this.audioLoader.loadAsync(url)));
+  }
+
+  async loadWeaponEffects() {
+    [this.weaponFireBuffer, this.weaponReloadBuffer] = await Promise.all([
+      this.audioLoader.loadAsync(this.weaponOptions.fireUrl),
+      this.audioLoader.loadAsync(this.weaponOptions.reloadUrl),
+    ]);
+  }
+
+  playWeaponMechanicEvent(event: WeaponMechanicEvent) {
+    if (!this.weaponOptions.enabled) {
+      return;
+    }
+
+    if (event.type === 'weapon:round-fired') {
+      this.playWeaponFire();
+    } else if (event.type === 'weapon:reload-started') {
+      this.playWeaponReload();
+    }
   }
 
   updateFootsteps(playerFrame: PlayerFrameState, options: FootstepSyncOptions = {}) {
@@ -145,7 +185,7 @@ export class SoundManager {
     rolloffFactor = 1,
     volume = 1,
   }: OneShotSoundOptions) {
-    if (this.listener.context.state !== 'running') {
+    if (this.listener.context.state === 'closed') {
       return;
     }
 
@@ -202,6 +242,30 @@ export class SoundManager {
       refDistance: this.stepOptions.refDistance,
       rolloffFactor: this.stepOptions.rolloffFactor,
       volume: this.stepOptions.volume,
+    });
+  }
+
+  private playWeaponFire() {
+    if (this.weaponFireBuffer === null) {
+      return;
+    }
+
+    this.playOneShot({
+      buffer: this.weaponFireBuffer,
+      detune: randomCentered(this.weaponOptions.detuneJitterCents),
+      playbackRate: 1 + randomCentered(this.weaponOptions.firePlaybackRateJitter),
+      volume: this.weaponOptions.fireVolume,
+    });
+  }
+
+  private playWeaponReload() {
+    if (this.weaponReloadBuffer === null) {
+      return;
+    }
+
+    this.playOneShot({
+      buffer: this.weaponReloadBuffer,
+      volume: this.weaponOptions.reloadVolume,
     });
   }
 
@@ -324,6 +388,18 @@ function createStepOptions(options: Partial<StepSoundOptions> = {}): StepSoundOp
     sourceHeightOffset: nonNegativeOrDefault(options.sourceHeightOffset, DEFAULT_STEP_HEIGHT_OFFSET),
     urls: options.urls ?? DEFAULT_STEP_SOUND_URLS,
     volume: THREE.MathUtils.clamp(finiteOrDefault(options.volume, 0.55), 0, 1),
+  };
+}
+
+function createWeaponOptions(options: Partial<WeaponSoundOptions> = {}): WeaponSoundOptions {
+  return {
+    detuneJitterCents: nonNegativeOrDefault(options.detuneJitterCents, 18),
+    enabled: options.enabled ?? true,
+    firePlaybackRateJitter: nonNegativeOrDefault(options.firePlaybackRateJitter, 0.025),
+    fireUrl: options.fireUrl ?? DEFAULT_WEAPON_SOUND_URLS.fire,
+    fireVolume: THREE.MathUtils.clamp(finiteOrDefault(options.fireVolume, 0.75), 0, 1),
+    reloadUrl: options.reloadUrl ?? DEFAULT_WEAPON_SOUND_URLS.reload,
+    reloadVolume: THREE.MathUtils.clamp(finiteOrDefault(options.reloadVolume, 0.7), 0, 1),
   };
 }
 

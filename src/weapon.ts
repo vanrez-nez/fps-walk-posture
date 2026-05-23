@@ -229,6 +229,10 @@ export class Weapon {
     return { ...this.presentationTuning };
   }
 
+  getBobFrequencyScale() {
+    return this.presentationTuning.bobFrequencyScale;
+  }
+
   getMatcapOptions(): WeaponMatcapOptions {
     return { ...this.matcapOptions };
   }

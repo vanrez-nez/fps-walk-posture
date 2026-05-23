@@ -36,6 +36,11 @@ export type InputSnapshot = {
   weaponSelect: WeaponSelectIntent;
 };
 
+export type InputControllerOptions = {
+  onAttackPressed?: () => void;
+  onAttackReleased?: () => void;
+};
+
 export class InputController {
   private readonly keys = new Set<string>();
   private readonly mouseButtons = new Set<number>();
@@ -52,6 +57,7 @@ export class InputController {
   constructor(
     private readonly domElement: HTMLElement,
     private readonly scrollSnapInput?: ScrollSnapInput,
+    private readonly options: InputControllerOptions = {},
   ) {
     this.domElement.tabIndex = 0;
     this.bindEvents();
@@ -67,6 +73,7 @@ export class InputController {
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.domElement.removeEventListener('mousedown', this.handleMouseDown);
+    this.domElement.removeEventListener('pointerdown', this.handlePointerDown);
   }
 
   sampleFrame(): InputSnapshot {
@@ -110,6 +117,7 @@ export class InputController {
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     this.domElement.addEventListener('contextmenu', this.handleContextMenu);
     this.domElement.addEventListener('mousedown', this.handleMouseDown);
+    this.domElement.addEventListener('pointerdown', this.handlePointerDown);
   }
 
   private handleKeyDown = (event: KeyboardEvent) => {
@@ -153,21 +161,35 @@ export class InputController {
   };
 
   private handleMouseDown = (event: MouseEvent) => {
+    this.beginMouseButton(event);
+  };
+
+  private handlePointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'touch') {
+      return;
+    }
+
+    this.beginMouseButton(event);
+  };
+
+  private beginMouseButton(event: MouseEvent | PointerEvent) {
     this.domElement.focus({ preventScroll: true });
 
     if (event.button === 0 || event.button === 2) {
       event.preventDefault();
     }
 
+    const wasHeld = this.mouseButtons.has(event.button);
     this.mouseButtons.add(event.button);
 
-    if (event.button !== 0) {
+    if (event.button !== 0 || wasHeld) {
       return;
     }
 
     this.isDragging = true;
+    this.options.onAttackPressed?.();
     void this.requestPointerLock();
-  };
+  }
 
   private handleDocumentPointerDown = (event: PointerEvent) => {
     if (event.composedPath().includes(this.domElement)) {
@@ -178,10 +200,16 @@ export class InputController {
   };
 
   private handleMouseUp = (event: MouseEvent) => {
+    const wasHeld = this.mouseButtons.has(event.button);
+
     this.mouseButtons.delete(event.button);
 
     if (event.button === 0) {
       this.isDragging = false;
+
+      if (wasHeld) {
+        this.options.onAttackReleased?.();
+      }
     }
   };
 
@@ -219,6 +247,8 @@ export class InputController {
   }
 
   private releaseInputState() {
+    const hadAttack = this.mouseButtons.has(0);
+
     this.keys.clear();
     this.mouseButtons.clear();
     this.isDragging = false;
@@ -229,6 +259,10 @@ export class InputController {
     this.weaponPrevious = false;
     this.weaponSlot = null;
     this.scrollSnapInput?.consumeSteps();
+
+    if (hadAttack) {
+      this.options.onAttackReleased?.();
+    }
   }
 
   private async requestPointerLock() {

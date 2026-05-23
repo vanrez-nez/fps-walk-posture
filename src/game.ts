@@ -10,12 +10,14 @@ import { ScrollSnapInput } from './scroll-snap-input';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
+import { WeaponMechanicsController } from './weapon-mechanics';
 import { WeaponLighting } from './weapon-lighting';
 import { DEFAULT_RENDER_LAYER, WEAPON_RENDER_LAYER } from './render-layers';
 import { WEAPON_DEFINITIONS } from './weapons';
 import type { LightingTheatreHelper } from './point-light-theatre-helpers';
 import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
+import type { WeaponMechanicEvent } from './weapon-mechanics';
 import type { PostEffectsOptions } from './post-effects';
 import type { ViewFrameState } from './fps-camera';
 
@@ -44,6 +46,8 @@ const TERRAIN_NORMAL_STRENGTH = 2;
 const TERRAIN_ROUGHNESS = 0.7;
 const TERRAIN_TEXTURE_WORLD_SIZE = 20;
 const TERRAIN_TILE_SIZE = 100;
+const CROSSHAIR_MECHANIC_FEEDBACK_MS = 140;
+const CROSSHAIR_TRIGGER_FEEDBACK_MS = 90;
 const VIEWPORT_INFO_HIDE_DELAY_MS = 3000;
 const POST_EFFECTS_OPTIONS: PostEffectsOptions = {
   turnBlur: {
@@ -101,6 +105,7 @@ export class Game {
     renderLayer: WEAPON_RENDER_LAYER,
   }));
   private readonly weaponLighting = new WeaponLighting(WEAPON_DEFINITIONS[0].lights);
+  private readonly weaponMechanics = WEAPON_DEFINITIONS.map((definition) => new WeaponMechanicsController(definition.mechanics));
   private readonly weaponScene = new THREE.Scene();
   private readonly weaponCycle = new BasicWeaponCycleController(WEAPON_DEFINITIONS.length);
   private readonly weaponCycleOffset: WeaponCycleOffset = {
@@ -115,6 +120,7 @@ export class Game {
   private lastFrameTime = performance.now();
   private lightingTheatreHelper: LightingTheatreHelper | null = null;
   private postEffects: import('./post-effects').PostEffects | null = null;
+  private crosshairFeedbackTimeout = 0;
   private resizeInfoTimeout = 0;
   private readonly viewportInfo = document.createElement('div');
   private weaponTheatreHelper: WeaponTheatreHelper | null = null;
@@ -138,9 +144,12 @@ export class Game {
     this.app.appendChild(this.viewportInfo);
 
     this.scrollSnapInput = new ScrollSnapInput({ host: this.app });
-    this.inputController = new InputController(this.scrollSnapInput.element, this.scrollSnapInput);
     this.fpsCamera = new FpsCamera();
     this.soundManager = new SoundManager({ listenerParent: this.fpsCamera.camera });
+    this.inputController = new InputController(this.scrollSnapInput.element, this.scrollSnapInput, {
+      onAttackPressed: this.handleImmediateAttackPressed,
+      onAttackReleased: this.handleImmediateAttackReleased,
+    });
     this.fpsCamera.camera.layers.set(DEFAULT_RENDER_LAYER);
     this.playerLight.position.copy(PLAYER_LIGHT_OFFSET);
 
@@ -171,6 +180,7 @@ export class Game {
     this.isDisposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.resizeInfoTimeout);
+    window.clearTimeout(this.crosshairFeedbackTimeout);
     window.removeEventListener('resize', this.handleResize);
     this.inputController.dispose();
     this.scrollSnapInput.dispose();
@@ -283,6 +293,8 @@ export class Game {
       this.setActiveWeaponSlot(cycleState.currentSlot);
     }
 
+    this.handleWeaponMechanicEvents(this.activeWeaponMechanics.update(delta, input.attackHeld));
+
     this.soundManager.updateFootsteps(playerFrame, {
       bobFrequencyScale: this.activeWeapon.getBobFrequencyScale(),
     });
@@ -308,6 +320,7 @@ export class Game {
       this.weaponCycle.getPresentationOffset(this.weaponCycleOffset),
     );
     this.renderFrame(delta, viewFrame);
+    this.weaponLighting.updateFrame();
 
     this.stats.end();
   };
@@ -356,15 +369,26 @@ export class Game {
 
   private async loadAudio() {
     try {
-      await this.soundManager.loadSteps();
+      await Promise.all([
+        this.soundManager.loadSteps(),
+        this.soundManager.loadWeaponEffects(),
+      ]);
       this.app.dataset.audioLoaded = 'true';
     } catch (error) {
-      console.error('Failed to load step sounds:', error);
+      console.error('Failed to load sounds:', error);
     }
   }
 
   private get activeWeapon() {
     return this.weapons[Math.max(this.activeWeaponSlot, 0)];
+  }
+
+  private get activeWeaponMechanics() {
+    return this.weaponMechanics[Math.max(this.activeWeaponSlot, 0)];
+  }
+
+  private get activeWeaponDefinition() {
+    return WEAPON_DEFINITIONS[Math.max(this.activeWeaponSlot, 0)];
   }
 
   private setActiveWeaponSlot(slot: number) {
@@ -380,10 +404,64 @@ export class Game {
       this.weapons[index].object.visible = index === this.activeWeaponSlot;
     }
 
-    const definition = WEAPON_DEFINITIONS[this.activeWeaponSlot];
+    const definition = this.activeWeaponDefinition;
     this.weaponLighting.setLights(definition.lights);
     this.app.dataset.weaponId = definition.id;
     this.app.dataset.weaponName = definition.name;
+    this.updateWeaponMechanicsDataset();
+  }
+
+  private handleWeaponMechanicEvents(events: WeaponMechanicEvent[]) {
+    this.updateWeaponMechanicsDataset();
+
+    if (events.length === 0) {
+      return;
+    }
+
+    for (const event of events) {
+      this.soundManager.playWeaponMechanicEvent(event);
+
+      if (event.type === 'weapon:round-fired') {
+        this.weaponLighting.flash(this.activeWeaponDefinition.fireLightFlash ?? []);
+      }
+    }
+
+    this.flashCrosshair('mechanic');
+
+    const latestEvent = events[events.length - 1];
+
+    this.app.dataset.weaponMechanicEvent = latestEvent.type;
+    this.app.dataset.weaponShotSequence = String(latestEvent.shotSequence);
+  }
+
+  private updateWeaponMechanicsDataset() {
+    const state = this.activeWeaponMechanics.getState();
+
+    this.app.dataset.weaponFireMode = state.fireSelectorMode;
+    this.app.dataset.weaponFireModeName = state.fireSelectorName;
+    this.app.dataset.weaponMagazineRounds = String(state.magazineRounds);
+    this.app.dataset.weaponMagazineCapacity = String(state.magazineCapacity);
+    this.app.dataset.weaponReserveRounds = String(state.reserveRounds);
+    this.app.dataset.weaponReloading = String(state.isReloading);
+  }
+
+  private handleImmediateAttackPressed = () => {
+    this.flashCrosshair('trigger');
+    this.handleWeaponMechanicEvents(this.activeWeaponMechanics.update(0, true));
+  };
+
+  private handleImmediateAttackReleased = () => {
+    this.handleWeaponMechanicEvents(this.activeWeaponMechanics.update(0, false));
+  };
+
+  private flashCrosshair(state: 'mechanic' | 'trigger') {
+    window.clearTimeout(this.crosshairFeedbackTimeout);
+    this.app.dataset.crosshairFeedback = state;
+    this.crosshairFeedbackTimeout = window.setTimeout(() => {
+      if (this.app.dataset.crosshairFeedback === state) {
+        delete this.app.dataset.crosshairFeedback;
+      }
+    }, state === 'mechanic' ? CROSSHAIR_MECHANIC_FEEDBACK_MS : CROSSHAIR_TRIGGER_FEEDBACK_MS);
   }
 
   private async loadLightingTheatreHelper() {

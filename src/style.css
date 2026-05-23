@@ -23,11 +23,22 @@ body,
 }
 
 #app {
-  --crosshair-color: rgb(235 242 244 / 82%);
+  --crosshair-click-color: rgb(255 64 64 / 96%);
+  --crosshair-default-color: rgb(235 242 244 / 82%);
+  --crosshair-event-color: rgb(72 255 132 / 96%);
+  --crosshair-color: var(--crosshair-default-color);
   --crosshair-dot-size: 3px;
   --crosshair-radius: 17px;
   --crosshair-segment-length: 8px;
   --crosshair-thickness: 1px;
+}
+
+#app[data-crosshair-feedback="trigger"] {
+  --crosshair-color: var(--crosshair-click-color);
+}
+
+#app[data-crosshair-feedback="mechanic"] {
+  --crosshair-color: var(--crosshair-event-color);
 }
 
 #app::before,
@@ -47,6 +58,7 @@ body,
   border-radius: 50%;
   box-shadow: 0 0 2px rgb(0 0 0 / 65%);
   transform: translate(-50%, -50%);
+  transition: background-color 40ms linear;
 }
 
 #app::after {

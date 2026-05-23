@@ -7,6 +7,31 @@ const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
 export const AR23_LIBERATOR: WeaponDefinition = {
   id: 'ar23-liberator',
   name: 'AR-23 Liberator',
+  mechanics: {
+    displayName: 'AR-23 Liberator',
+    ammunition: {
+      autoReloadOnEmpty: true,
+      magazineCapacity: 45,
+      reloadTimeSeconds: 2.25,
+      reserveRounds: 270,
+    },
+    defaultFireMode: 'fullyAutomatic',
+    supportedFireModes: [
+      {
+        mode: 'semiAutomatic',
+        roundsPerMinute: 640,
+      },
+      {
+        fireIntervalVarianceRatio: 0.025,
+        mode: 'fullyAutomatic',
+        roundsPerMinute: 640,
+      },
+    ],
+    timingVariance: {
+      fireIntervalRatio: 0.01,
+      reloadTimeSeconds: 0.08,
+    },
+  },
   viewModel: {
     url: MODEL_URL,
     baseOffset: new THREE.Vector3(0.08, -0.12, -0.13),
@@ -25,6 +50,7 @@ export const AR23_LIBERATOR: WeaponDefinition = {
       color: 0xffeacb,
       decay: 5.3,
       distance: 2.25,
+      enabled: false,
       intensity: 5.3,
       position: new THREE.Vector3(-0.35, -0.098, -1.55),
     },
@@ -43,6 +69,12 @@ export const AR23_LIBERATOR: WeaponDefinition = {
       distance: 1.11,
       intensity: 0.2,
       position: new THREE.Vector3(-0.22, -0.05, -1.05),
+    },
+  ],
+  fireLightFlash: [
+    {
+      durationFrames: 2,
+      lightName: 'weapon-key-light',
     },
   ],
 };
