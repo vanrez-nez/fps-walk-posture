@@ -30,6 +30,7 @@ const MIN_TURN_RESPONSE_FRAMES = 1;
 const PROCEDURAL_MATCAP_SIZE = 128;
 
 const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
+  bobFrequencyScale: 0.65,
   bobLateralScale: 0.035,
   bobVerticalScale: 0.01,
   idleBreathIntensity: 1,
@@ -45,6 +46,7 @@ const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
 };
 
 export type WeaponPresentationTuning = {
+  bobFrequencyScale: number;
   bobLateralScale: number;
   bobVerticalScale: number;
   idleBreathIntensity: number;
@@ -152,13 +154,16 @@ export class Weapon {
   private presentationTuning: WeaponPresentationTuning;
   private presentationTime = 0;
   private renderLayer: number | null;
+  private hasPreviousBobPhase = false;
   private idleBreathWeight = 0;
+  private previousBobPhase = 0;
   private previousMoveX = 0;
   private previousMoveZ = 0;
   private previousViewPitch = 0;
   private previousViewYaw = 0;
   private turnLagPitch = 0;
   private turnLagYaw = 0;
+  private weaponBobPhase = 0;
 
   constructor(options: WeaponOptions) {
     this.object.name = 'weapon';
@@ -418,8 +423,11 @@ export class Weapon {
     const tuning = this.presentationTuning;
     const horizontalSpeed = Math.hypot(frame.playerVelocity.x, frame.playerVelocity.z);
     const speedFraction = THREE.MathUtils.clamp(horizontalSpeed / tuning.speedReference, 0, 1);
-    const bobX = Math.sin(frame.bobPhase) * frame.bobFade * tuning.bobLateralScale * speedFraction;
-    const bobY = frame.bobSin * tuning.bobVerticalScale * speedFraction;
+    const weaponBobPhase = this.updateWeaponBobPhase(frame, tuning);
+    const weaponBobSin = Math.sin(weaponBobPhase);
+    const weaponBobAbsSin = Math.abs(weaponBobSin) * frame.bobFade;
+    const bobX = weaponBobSin * frame.bobFade * tuning.bobLateralScale * speedFraction;
+    const bobY = weaponBobAbsSin * tuning.bobVerticalScale * speedFraction;
 
     this.updateMovementLag(frame);
     this.updateIdleBreath(delta, frame, horizontalSpeed);
@@ -428,6 +436,27 @@ export class Weapon {
     this.localOffset.x += bobX + this.movementLag.x + this.idleBreathOffset.x;
     this.localOffset.y += bobY + this.movementLag.y + this.idleBreathOffset.y - frame.landingImpulse * tuning.landingDropScale;
     this.localOffset.z += this.movementLag.z + this.idleBreathOffset.z;
+  }
+
+  private updateWeaponBobPhase(frame: WeaponPresentationFrame, tuning: WeaponPresentationTuning) {
+    if (frame.bobFade <= 0) {
+      this.hasPreviousBobPhase = false;
+      this.previousBobPhase = frame.bobPhase;
+      this.weaponBobPhase = 0;
+      return this.weaponBobPhase;
+    }
+
+    if (!this.hasPreviousBobPhase) {
+      this.hasPreviousBobPhase = true;
+      this.previousBobPhase = frame.bobPhase;
+      return this.weaponBobPhase;
+    }
+
+    const phaseDelta = wrappedPhaseDelta(this.previousBobPhase, frame.bobPhase);
+    this.weaponBobPhase = wrapPhase(this.weaponBobPhase + phaseDelta * tuning.bobFrequencyScale);
+    this.previousBobPhase = frame.bobPhase;
+
+    return this.weaponBobPhase;
   }
 
   private updateIdleBreath(delta: number, frame: WeaponPresentationFrame, horizontalSpeed: number) {
@@ -566,6 +595,7 @@ function createPresentationTuning(tuning: Partial<WeaponPresentationTuning> = {}
   const candidate = { ...DEFAULT_PRESENTATION_TUNING, ...tuning };
 
   return {
+    bobFrequencyScale: nonNegativeOrDefault(candidate.bobFrequencyScale, DEFAULT_PRESENTATION_TUNING.bobFrequencyScale),
     bobLateralScale: nonNegativeOrDefault(candidate.bobLateralScale, DEFAULT_PRESENTATION_TUNING.bobLateralScale),
     bobVerticalScale: nonNegativeOrDefault(candidate.bobVerticalScale, DEFAULT_PRESENTATION_TUNING.bobVerticalScale),
     idleBreathIntensity: nonNegativeOrDefault(candidate.idleBreathIntensity, DEFAULT_PRESENTATION_TUNING.idleBreathIntensity),
@@ -744,6 +774,16 @@ function isStandardLikeMaterial(material: THREE.Material): material is THREE.Mes
 
 function angleDelta(from: number, to: number) {
   return Math.atan2(Math.sin(from - to), Math.cos(from - to));
+}
+
+function wrappedPhaseDelta(from: number, to: number) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+function wrapPhase(value: number) {
+  const tau = Math.PI * 2;
+
+  return ((value % tau) + tau) % tau;
 }
 
 function smoothTurnLagLimit(value: number, maxMagnitude: number) {

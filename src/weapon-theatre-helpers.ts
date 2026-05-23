@@ -22,6 +22,7 @@ type WeaponTheatreValues = {
   };
   scale: number;
   bob: {
+    frequencyScale: number;
     lateralScale: number;
     verticalScale: number;
   };
@@ -81,6 +82,10 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
       },
       scale: fixedStepNumber(weapon.getBaseScale(), { range: [0.25, 2], step: 0.005 }),
       bob: {
+        frequencyScale: fixedStepNumber(presentationTuning.bobFrequencyScale, {
+          range: [0.1, 2],
+          step: 0.005,
+        }),
         lateralScale: fixedStepNumber(presentationTuning.bobLateralScale, {
           range: [0, 0.1],
           step: 0.00005,
@@ -144,6 +149,7 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
     weapon.setBaseRotation(rotation);
     weapon.setBaseScale(values.scale);
     weapon.setPresentationTuning({
+      bobFrequencyScale: values.bob.frequencyScale,
       bobLateralScale: values.bob.lateralScale,
       bobVerticalScale: values.bob.verticalScale,
       idleBreathIntensity: values.idleBreath.intensity,

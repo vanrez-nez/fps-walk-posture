@@ -19,7 +19,7 @@ import type { PostEffectsOptions } from './post-effects';
 import type { ViewFrameState } from './fps-camera';
 
 const ENABLE_LIGHTING_THEATRE_HELPER = false;
-const ENABLE_WEAPON_THEATRE_HELPERS = false;
+const ENABLE_WEAPON_THEATRE_HELPERS = true;
 const GLOBAL_LIGHT_COLOR = 0xf3f7ff;
 const GLOBAL_LIGHT_GROUND_COLOR = 0x4c5047;
 const GLOBAL_LIGHT_INTENSITY = 0.05;
