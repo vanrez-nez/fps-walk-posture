@@ -7,7 +7,9 @@ const BOB_PHASE_RATE = 1.7;
 const BOB_SPEED_THRESHOLD = 0.1;
 const GROUND_SNAP_DISTANCE = 0.08;
 const LANDING_IMPULSE_DECAY = 8;
+const MIN_BOB_FADE = 0.001;
 const MIN_HORIZONTAL_SPEED = 0.01;
+const TAU = Math.PI * 2;
 
 export type PlayerPhysicsOptions = {
   startPosition?: THREE.Vector3;
@@ -30,6 +32,7 @@ export type PlayerFrameState = {
   jumped: boolean;
   horizontalSpeed: number;
   bobPhase: number;
+  bobFade: number;
   bobSin: number;
   stepOffset: number;
   landingImpulse: number;
@@ -58,6 +61,7 @@ export class PlayerPhysics {
   private readonly walkSpeed: number;
 
   private bobPhase = 0;
+  private bobFade = 0;
   private bobSin = 0;
   private grounded = true;
   private horizontalSpeed = 0;
@@ -146,6 +150,7 @@ export class PlayerPhysics {
     target.jumped = this.jumped;
     target.horizontalSpeed = this.horizontalSpeed;
     target.bobPhase = this.bobPhase;
+    target.bobFade = this.bobFade;
     target.bobSin = this.bobSin;
     target.stepOffset = this.stepOffset;
     target.landingImpulse = this.landingImpulse;
@@ -223,12 +228,18 @@ export class PlayerPhysics {
     this.horizontalSpeed = Math.hypot(this.velocity.x, this.velocity.z);
 
     if (this.grounded && this.horizontalSpeed > BOB_SPEED_THRESHOLD) {
-      this.bobPhase += this.horizontalSpeed * BOB_PHASE_RATE * delta;
+      this.bobPhase = wrapPhase(this.bobPhase + this.horizontalSpeed * BOB_PHASE_RATE * delta);
+      this.bobFade = 1;
     } else {
-      this.bobPhase = THREE.MathUtils.lerp(this.bobPhase, 0, Math.min(BOB_IDLE_RETURN_RATE * delta, 1));
+      this.bobFade = THREE.MathUtils.lerp(this.bobFade, 0, Math.min(BOB_IDLE_RETURN_RATE * delta, 1));
+
+      if (this.bobFade < MIN_BOB_FADE) {
+        this.bobFade = 0;
+        this.bobPhase = 0;
+      }
     }
 
-    this.bobSin = Math.abs(Math.sin(this.bobPhase));
+    this.bobSin = Math.abs(Math.sin(this.bobPhase)) * this.bobFade;
     this.stepOffset = this.grounded ? this.bobSin * Math.min(this.horizontalSpeed / this.sprintSpeed, 1) : 0;
   }
 }
@@ -254,8 +265,13 @@ function createPlayerFrameState(): PlayerFrameState {
     jumped: false,
     horizontalSpeed: 0,
     bobPhase: 0,
+    bobFade: 0,
     bobSin: 0,
     stepOffset: 0,
     landingImpulse: 0,
   };
+}
+
+function wrapPhase(value: number) {
+  return ((value % TAU) + TAU) % TAU;
 }

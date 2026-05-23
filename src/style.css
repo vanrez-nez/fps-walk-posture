@@ -22,27 +22,52 @@ body,
   overflow: hidden;
 }
 
+#app {
+  --crosshair-color: rgb(235 242 244 / 82%);
+  --crosshair-dot-size: 3px;
+  --crosshair-radius: 17px;
+  --crosshair-segment-length: 8px;
+  --crosshair-thickness: 1px;
+}
+
 #app::before,
 #app::after {
   content: "";
   position: fixed;
   z-index: 5;
-  top: 50%;
-  left: 50%;
   pointer-events: none;
-  background: rgb(235 242 244 / 78%);
-  box-shadow: 0 0 2px rgb(0 0 0 / 55%);
-  transform: translate(-50%, -50%);
 }
 
 #app::before {
-  width: 14px;
-  height: 1px;
+  top: 50%;
+  left: 50%;
+  width: var(--crosshair-dot-size);
+  height: var(--crosshair-dot-size);
+  background: var(--crosshair-color);
+  border-radius: 50%;
+  box-shadow: 0 0 2px rgb(0 0 0 / 65%);
+  transform: translate(-50%, -50%);
 }
 
 #app::after {
-  width: 1px;
-  height: 14px;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--crosshair-color), var(--crosshair-color)),
+    linear-gradient(var(--crosshair-color), var(--crosshair-color)),
+    linear-gradient(var(--crosshair-color), var(--crosshair-color)),
+    linear-gradient(var(--crosshair-color), var(--crosshair-color));
+  background-position:
+    right calc(50% + var(--crosshair-radius)) center,
+    left calc(50% + var(--crosshair-radius)) center,
+    center bottom calc(50% + var(--crosshair-radius)),
+    center top calc(50% + var(--crosshair-radius));
+  background-repeat: no-repeat;
+  background-size:
+    var(--crosshair-segment-length) var(--crosshair-thickness),
+    var(--crosshair-segment-length) var(--crosshair-thickness),
+    var(--crosshair-thickness) var(--crosshair-segment-length),
+    var(--crosshair-thickness) var(--crosshair-segment-length);
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 75%));
 }
 
 canvas {

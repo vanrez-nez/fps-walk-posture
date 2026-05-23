@@ -7,15 +7,10 @@ import { Skybox } from './skybox';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
-import type { ViewFrameState } from './fps-camera';
-import type { InputSnapshot } from './input';
-import type { PlayerFrameState } from './player-physics';
 import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
 
-const ENABLE_MOUSE_DEBUG_LOGS = true;
-const ENABLE_WEAPON_THEATRE_HELPERS = true;
-const MOUSE_DEBUG_STOP_DELAY_MS = 120;
+const ENABLE_WEAPON_THEATRE_HELPERS = false;
 const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
 const MODEL_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const MODEL_BASE_ROTATION = new THREE.Euler(0, -Math.PI / 2, 0, 'YXZ');
@@ -44,43 +39,6 @@ const TERRAIN_ROUGHNESS = 0.7;
 const TERRAIN_TEXTURE_WORLD_SIZE = 20;
 const TERRAIN_TILE_SIZE = 100;
 const VIEWPORT_INFO_HIDE_DELAY_MS = 3000;
-
-type MouseDebugSample = {
-  cameraQw: number;
-  cameraQx: number;
-  cameraQy: number;
-  cameraQz: number;
-  deltaMs: number;
-  elapsedMs: number;
-  horizontalSpeed: number;
-  lookX: number;
-  lookY: number;
-  moveX: number;
-  moveZ: number;
-  pitchDeg: number;
-  timeMs: number;
-  viewBobXDeg: number;
-  viewBobYDeg: number;
-  viewBobZDeg: number;
-  weaponLocalX: number;
-  weaponLocalY: number;
-  weaponLocalZ: number;
-  weaponMoveLagX: number;
-  weaponMoveLagY: number;
-  weaponMoveLagZ: number;
-  weaponQw: number;
-  weaponQx: number;
-  weaponQy: number;
-  weaponQz: number;
-  weaponRawTurnLagXDeg: number;
-  weaponRawTurnLagYDeg: number;
-  weaponRawTurnLagZDeg: number;
-  weaponTurnLagLimitDeg: number;
-  weaponTurnLagXDeg: number;
-  weaponTurnLagYDeg: number;
-  weaponTurnLagZDeg: number;
-  yawDeg: number;
-};
 
 export class Game {
   private readonly fpsCamera: FpsCamera;
@@ -126,9 +84,6 @@ export class Game {
 
   private frameId = 0;
   private lastFrameTime = performance.now();
-  private mouseDebugBurstStartTime = Number.NEGATIVE_INFINITY;
-  private mouseDebugLastMovementTime = Number.NEGATIVE_INFINITY;
-  private readonly mouseDebugSamples: MouseDebugSample[] = [];
   private resizeInfoTimeout = 0;
   private readonly viewportInfo = document.createElement('div');
   private weaponTheatreHelper: WeaponTheatreHelper | null = null;
@@ -156,7 +111,6 @@ export class Game {
 
     this.app.dataset.modelLoaded = 'false';
     this.app.dataset.cameraMode = 'fps';
-    this.logMouseDebugStartup();
 
     this.addLighting();
     this.scene.add(this.fpsCamera.object);
@@ -172,7 +126,6 @@ export class Game {
   }
 
   dispose() {
-    this.flushMouseDebugSamples(performance.now());
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.resizeInfoTimeout);
     window.removeEventListener('resize', this.handleResize);
@@ -237,6 +190,7 @@ export class Game {
         view: viewFrame,
         playerVelocity: playerFrame.velocity,
         bobPhase: playerFrame.bobPhase,
+        bobFade: playerFrame.bobFade,
         bobSin: playerFrame.bobSin,
         moveX: input.moveX,
         moveZ: input.moveZ,
@@ -249,129 +203,9 @@ export class Game {
       },
       this.weaponCycle.getPresentationOffset(this.weaponCycleOffset),
     );
-    this.logMouseDebugFrame(now, delta, input, playerFrame, viewFrame);
     this.renderer.render(this.scene, this.fpsCamera.camera);
     this.stats.end();
   };
-
-  private logMouseDebugFrame(
-    now: number,
-    delta: number,
-    input: InputSnapshot,
-    playerFrame: PlayerFrameState,
-    viewFrame: ViewFrameState,
-  ) {
-    if (!ENABLE_MOUSE_DEBUG_LOGS) {
-      return;
-    }
-
-    const hasMouseMovement = input.lookX !== 0 || input.lookY !== 0;
-
-    if (hasMouseMovement) {
-      this.captureMouseDebugSample(now, delta, input, playerFrame, viewFrame);
-      return;
-    }
-
-    if (
-      this.mouseDebugSamples.length > 0 &&
-      now - this.mouseDebugLastMovementTime >= MOUSE_DEBUG_STOP_DELAY_MS
-    ) {
-      this.flushMouseDebugSamples(now);
-    }
-  }
-
-  private captureMouseDebugSample(
-    now: number,
-    delta: number,
-    input: InputSnapshot,
-    playerFrame: PlayerFrameState,
-    viewFrame: ViewFrameState,
-  ) {
-    if (this.mouseDebugSamples.length === 0) {
-      this.mouseDebugBurstStartTime = now;
-    }
-
-    this.mouseDebugLastMovementTime = now;
-    const weaponDebug = this.weapon.getDebugState();
-
-    this.mouseDebugSamples.push({
-      cameraQw: roundDebugNumber(viewFrame.quaternion.w),
-      cameraQx: roundDebugNumber(viewFrame.quaternion.x),
-      cameraQy: roundDebugNumber(viewFrame.quaternion.y),
-      cameraQz: roundDebugNumber(viewFrame.quaternion.z),
-      deltaMs: roundDebugNumber(delta * 1000),
-      elapsedMs: roundDebugNumber(now - this.mouseDebugBurstStartTime),
-      horizontalSpeed: roundDebugNumber(playerFrame.horizontalSpeed),
-      lookX: roundDebugNumber(input.lookX),
-      lookY: roundDebugNumber(input.lookY),
-      moveX: input.moveX,
-      moveZ: input.moveZ,
-      pitchDeg: roundDebugNumber(THREE.MathUtils.radToDeg(viewFrame.pitch)),
-      timeMs: Math.round(now),
-      viewBobXDeg: roundDebugNumber(THREE.MathUtils.radToDeg(viewFrame.viewBobAngles.x)),
-      viewBobYDeg: roundDebugNumber(THREE.MathUtils.radToDeg(viewFrame.viewBobAngles.y)),
-      viewBobZDeg: roundDebugNumber(THREE.MathUtils.radToDeg(viewFrame.viewBobAngles.z)),
-      weaponLocalX: roundDebugNumber(weaponDebug.localOffset.x),
-      weaponLocalY: roundDebugNumber(weaponDebug.localOffset.y),
-      weaponLocalZ: roundDebugNumber(weaponDebug.localOffset.z),
-      weaponMoveLagX: roundDebugNumber(weaponDebug.movementLag.x),
-      weaponMoveLagY: roundDebugNumber(weaponDebug.movementLag.y),
-      weaponMoveLagZ: roundDebugNumber(weaponDebug.movementLag.z),
-      weaponQw: roundDebugNumber(weaponDebug.objectQuaternion.w),
-      weaponQx: roundDebugNumber(weaponDebug.objectQuaternion.x),
-      weaponQy: roundDebugNumber(weaponDebug.objectQuaternion.y),
-      weaponQz: roundDebugNumber(weaponDebug.objectQuaternion.z),
-      weaponRawTurnLagXDeg: roundDebugNumber(THREE.MathUtils.radToDeg(weaponDebug.rawTurnLagEuler.x)),
-      weaponRawTurnLagYDeg: roundDebugNumber(THREE.MathUtils.radToDeg(weaponDebug.rawTurnLagEuler.y)),
-      weaponRawTurnLagZDeg: roundDebugNumber(THREE.MathUtils.radToDeg(weaponDebug.rawTurnLagEuler.z)),
-      weaponTurnLagLimitDeg: roundDebugNumber(weaponDebug.turnLagLimitDegrees),
-      weaponTurnLagXDeg: roundDebugNumber(THREE.MathUtils.radToDeg(weaponDebug.turnLagEuler.x)),
-      weaponTurnLagYDeg: roundDebugNumber(THREE.MathUtils.radToDeg(weaponDebug.turnLagEuler.y)),
-      weaponTurnLagZDeg: roundDebugNumber(THREE.MathUtils.radToDeg(weaponDebug.turnLagEuler.z)),
-      yawDeg: roundDebugNumber(THREE.MathUtils.radToDeg(viewFrame.yaw)),
-    });
-  }
-
-  private flushMouseDebugSamples(now: number) {
-    if (this.mouseDebugSamples.length === 0) {
-      return;
-    }
-
-    const samples = this.mouseDebugSamples.splice(0);
-    const firstSample = samples[0];
-    const lastSample = samples[samples.length - 1];
-    const totalLookX = samples.reduce((total, sample) => total + sample.lookX, 0);
-    const totalLookY = samples.reduce((total, sample) => total + sample.lookY, 0);
-    const totalAbsLookX = samples.reduce((total, sample) => total + Math.abs(sample.lookX), 0);
-    const totalAbsLookY = samples.reduce((total, sample) => total + Math.abs(sample.lookY), 0);
-    const summary = {
-      durationMs: roundDebugNumber(lastSample.timeMs - firstSample.timeMs),
-      frames: samples.length,
-      pitchDeltaDeg: shortestAngleDeltaDeg(firstSample.pitchDeg, lastSample.pitchDeg),
-      quietMs: roundDebugNumber(now - this.mouseDebugLastMovementTime),
-      totalAbsLookX: roundDebugNumber(totalAbsLookX),
-      totalAbsLookY: roundDebugNumber(totalAbsLookY),
-      totalLookX: roundDebugNumber(totalLookX),
-      totalLookY: roundDebugNumber(totalLookY),
-      yawDeltaDeg: shortestAngleDeltaDeg(firstSample.yawDeg, lastSample.yawDeg),
-    };
-
-    console.warn('[mouse-debug] burst', {
-      samples,
-      summary,
-    });
-  }
-
-  private logMouseDebugStartup() {
-    if (!ENABLE_MOUSE_DEBUG_LOGS) {
-      return;
-    }
-
-    console.warn('[mouse-debug] enabled', {
-      mode: 'buffer frames with non-zero lookX/lookY and emit one burst when mouse stops',
-      stopDelayMs: MOUSE_DEBUG_STOP_DELAY_MS,
-    });
-  }
 
   private handleResize = () => {
     this.fpsCamera.resize(window.innerWidth, window.innerHeight);
@@ -410,12 +244,4 @@ export class Game {
 
 function formatDpr(dpr: number) {
   return Number.isInteger(dpr) ? dpr.toFixed(0) : dpr.toFixed(2);
-}
-
-function shortestAngleDeltaDeg(startDeg: number, endDeg: number) {
-  return roundDebugNumber((((endDeg - startDeg + 180) % 360) + 360) % 360 - 180);
-}
-
-function roundDebugNumber(value: number) {
-  return Math.round(value * 10000) / 10000;
 }

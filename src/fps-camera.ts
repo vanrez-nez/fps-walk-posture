@@ -130,7 +130,7 @@ export class FpsCamera {
     this.updateViewBob(playerFrame);
     this.updateRecoil(delta);
 
-    this.object.position.copy(playerFrame.position).add(this.viewBobOffset);
+    this.object.position.copy(playerFrame.position);
     this.applyCameraTransform();
     this.object.updateMatrixWorld(true);
 
@@ -147,9 +147,9 @@ export class FpsCamera {
 
   private applyCameraTransform() {
     this.object.rotation.y = this.yawValue;
-    this.camera.rotation.x = this.pitch + this.viewBobAngles.x + this.recoilAngles.x;
+    this.camera.rotation.x = this.pitch + this.recoilAngles.x;
     this.camera.rotation.y = this.recoilAngles.y;
-    this.camera.rotation.z = this.viewBobAngles.z + this.recoilAngles.z;
+    this.camera.rotation.z = this.recoilAngles.z;
   }
 
   private updateRecoil(delta: number) {

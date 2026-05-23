@@ -15,7 +15,7 @@ const MIN_TURN_RESPONSE_FRAMES = 1;
 const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
   bobLateralScale: 0.035,
   bobVerticalScale: 0.01,
-  landingDropScale: 0.08,
+  landingDropScale: 0.015,
   movementLagDuration: 0.4,
   movementLagMax: 0.025,
   movementLagScale: 0.025,
@@ -70,6 +70,7 @@ export type WeaponPresentationFrame = {
   view: ViewFrameState;
   playerVelocity: THREE.Vector3;
   bobPhase: number;
+  bobFade: number;
   bobSin: number;
   moveX: number;
   moveZ: number;
@@ -246,7 +247,7 @@ export class Weapon {
     const tuning = this.presentationTuning;
     const horizontalSpeed = Math.hypot(frame.playerVelocity.x, frame.playerVelocity.z);
     const speedFraction = THREE.MathUtils.clamp(horizontalSpeed / tuning.speedReference, 0, 1);
-    const bobX = Math.sin(frame.bobPhase) * tuning.bobLateralScale * speedFraction;
+    const bobX = Math.sin(frame.bobPhase) * frame.bobFade * tuning.bobLateralScale * speedFraction;
     const bobY = frame.bobSin * tuning.bobVerticalScale * speedFraction;
 
     this.updateMovementLag(frame);
