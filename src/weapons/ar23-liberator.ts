@@ -129,6 +129,7 @@ export const AR23_LIBERATOR: WeaponDefinition = {
     },
   ],
   fireTrail: {
+    catchupDelayFrames: 4,
     color: 0xfff2c4,
     depthTest: true,
     firePlaneName: 'weapon-fire-flare',
@@ -136,8 +137,8 @@ export const AR23_LIBERATOR: WeaponDefinition = {
     maxParticles: 40,
     maxTravelDistance: 320,
     opacity: 1,
-    speed: 200,//1800,
+    speed: 300,
     thickness: 3,
-    trailLength: 50,
+    trailLength: 30,
   },
 };

@@ -125,6 +125,7 @@ export const DESERT_EAGLE_50AE: WeaponDefinition = {
     },
   ],
   fireTrail: {
+    catchupDelayFrames: 2,
     color: 0xfff1bd,
     depthTest: false,
     firePlaneName: 'desert-eagle-fire-flare',

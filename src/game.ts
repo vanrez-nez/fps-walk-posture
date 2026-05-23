@@ -52,6 +52,8 @@ const TERRAIN_TEXTURE_WORLD_SIZE = 20;
 const TERRAIN_TILE_SIZE = 100;
 const CROSSHAIR_MECHANIC_FEEDBACK_MS = 140;
 const CROSSHAIR_TRIGGER_FEEDBACK_MS = 90;
+// Below this speed, fire trails can use the idle-only frame-delay visual mode.
+const FIRE_TRAIL_MOVEMENT_SPEED_THRESHOLD = 0.05;
 const VIEWPORT_INFO_HIDE_DELAY_MS = 3000;
 const POST_EFFECTS_OPTIONS: PostEffectsOptions = {
   turnBlur: {
@@ -80,6 +82,8 @@ type PlayerLightFlashState = {
 
 type PendingFireTrail = {
   config: WeaponFireTrailConfig;
+  // Captured when the shot event fires so later weapon animation does not change the chosen trail mode.
+  isPlayerMoving: boolean;
   target: THREE.Vector3;
 };
 
@@ -341,7 +345,10 @@ export class Game {
     const aimViewFrame = this.fpsCamera.updateView(0, playerFrame);
 
     this.handleWeaponMechanicEvents(this.activeWeaponMechanics.update(delta, input.attackHeld));
-    this.resolvePendingFireTrailTargets(aimViewFrame);
+    this.resolvePendingFireTrailTargets(
+      aimViewFrame,
+      playerFrame.horizontalSpeed > FIRE_TRAIL_MOVEMENT_SPEED_THRESHOLD,
+    );
     const recoilFrame = this.weaponRecoil.getFrame();
     this.fpsCamera.setRecoilAngles(recoilFrame.cameraRotation);
     const viewFrame = this.fpsCamera.updateView(0, playerFrame);
@@ -515,7 +522,7 @@ export class Game {
     this.pendingFireTrailRequests.push(config);
   }
 
-  private resolvePendingFireTrailTargets(aimViewFrame: ViewFrameState) {
+  private resolvePendingFireTrailTargets(aimViewFrame: ViewFrameState, isPlayerMoving: boolean) {
     if (this.pendingFireTrailRequests.length === 0) {
       return;
     }
@@ -531,6 +538,7 @@ export class Game {
     for (const config of this.pendingFireTrailRequests) {
       this.pendingFireTrails.push({
         config,
+        isPlayerMoving,
         target: (this.fireTrailRayHit.hit ? this.fireTrailRayHit.point : this.fireTrailSkyHit.point).clone(),
       });
     }
@@ -545,12 +553,18 @@ export class Game {
 
     for (const pending of this.pendingFireTrails) {
       this.weaponLighting.getFireOrigin(this.fireTrailStart, pending.config.firePlaneName);
+      // The frame-delay trail mode looks good while idle but makes the muzzle start appear dragged while walking.
+      // Moving shots intentionally fall back to distance-based trails for a stable world-space origin.
+      const trailConfig = pending.isPlayerMoving
+        ? { ...pending.config, catchupDelayFrames: 0 }
+        : pending.config;
       console.log('[fire-trail] emit', {
+        moving: pending.isPlayerMoving,
         source: vectorToLog(this.fireTrailStart),
         target: vectorToLog(pending.target),
       });
       this.particles.emitTrail({
-        config: pending.config,
+        config: trailConfig,
         end: pending.target,
         start: this.fireTrailStart,
       });

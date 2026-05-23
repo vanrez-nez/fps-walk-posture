@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshLine } from 'makio-meshline';
 
 const DEFAULT_COLOR = 0xffe2a8;
+const DEFAULT_CATCHUP_DELAY_FRAMES = 0;
 const DEFAULT_GRADIENT_COLOR = 0xff7a2f;
 const DEFAULT_LENGTH = 10;
 const DEFAULT_MAX_PARTICLES = 32;
@@ -14,6 +15,15 @@ const LINE_POSITION_COMPONENTS = 6;
 const MIN_DISTANCE = 0.001;
 
 export type TrailParticleConfig = {
+  /**
+   * Delays tail catchup by this many rendered frames.
+   *
+   * When greater than zero, the trail head advances immediately and the tail
+   * follows the head position from N frames earlier. This guarantees a visible
+   * streak for short/slow shots without tying the effect to a world-space
+   * length. Leave at zero to use the distance-based `trailLength` mode.
+   */
+  catchupDelayFrames?: number;
   color?: THREE.ColorRepresentation;
   depthTest?: boolean;
   gradientColor?: THREE.ColorRepresentation;
@@ -42,6 +52,9 @@ type ActiveTrailParticle = {
   config: Required<TrailParticleConfig>;
   direction: THREE.Vector3;
   distance: number;
+  frameAge: number;
+  headDistanceHistory: Float32Array;
+  historyIndex: number;
   line: MeshLine;
   positions: Float32Array;
   start: THREE.Vector3;
@@ -97,6 +110,9 @@ export class TrailParticles {
       config: resolvedConfig,
       direction: end.clone().sub(start).normalize(),
       distance,
+      frameAge: 0,
+      headDistanceHistory: new Float32Array(resolvedConfig.catchupDelayFrames + 1),
+      historyIndex: 0,
       line,
       positions: new Float32Array(LINE_POSITION_COMPONENTS),
       start: start.clone(),
@@ -131,10 +147,9 @@ export class TrailParticles {
       const particle = this.active[index];
 
       particle.age += safeDelta;
+      particle.frameAge += 1;
 
-      const travelDistance = particle.age * particle.config.speed;
-      const headDistance = Math.min(travelDistance + particle.config.trailLength, particle.distance);
-      const tailDistance = Math.min(travelDistance, particle.distance);
+      const [tailDistance, headDistance] = this.getTrailDistances(particle);
 
       this.setLinePositions(particle, tailDistance, headDistance);
 
@@ -162,6 +177,36 @@ export class TrailParticles {
     }
 
     return line;
+  }
+
+  private getTrailDistances(particle: ActiveTrailParticle) {
+    const travelDistance = particle.age * particle.config.speed;
+    const catchupDelayFrames = particle.config.catchupDelayFrames;
+
+    // Distance mode: keep a fixed world-space segment length.
+    if (catchupDelayFrames <= 0) {
+      return [
+        Math.min(travelDistance, particle.distance),
+        Math.min(travelDistance + particle.config.trailLength, particle.distance),
+      ];
+    }
+
+    const headDistance = Math.min(travelDistance, particle.distance);
+
+    // Frame-delay mode: tail follows the head position from N frames ago.
+    particle.historyIndex = (particle.historyIndex + 1) % particle.headDistanceHistory.length;
+    particle.headDistanceHistory[particle.historyIndex] = headDistance;
+
+    if (particle.frameAge <= catchupDelayFrames) {
+      return [0, headDistance];
+    }
+
+    const tailIndex = (particle.historyIndex + 1) % particle.headDistanceHistory.length;
+
+    return [
+      Math.min(particle.headDistanceHistory[tailIndex], particle.distance),
+      headDistance,
+    ];
   }
 
   private createLine() {
@@ -225,6 +270,7 @@ function configureLineMaterial(line: MeshLine, config: Required<TrailParticleCon
 
 function createTrailParticleConfig(config: TrailParticleConfig = {}): Required<TrailParticleConfig> {
   return {
+    catchupDelayFrames: Math.max(0, Math.round(config.catchupDelayFrames ?? DEFAULT_CATCHUP_DELAY_FRAMES)),
     color: config.color ?? DEFAULT_COLOR,
     depthTest: config.depthTest ?? false,
     gradientColor: config.gradientColor ?? DEFAULT_GRADIENT_COLOR,
