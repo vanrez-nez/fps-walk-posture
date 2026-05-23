@@ -4,6 +4,7 @@ import Stats from 'three/examples/jsm/libs/stats.module.js';
 import { FpsCamera } from './fps-camera';
 import { InputController } from './input';
 import { PlayerPhysics } from './player-physics';
+import { ParticlesManager } from './particles-manager';
 import { Skybox } from './skybox';
 import { SoundManager } from './sound-manager';
 import { ScrollSnapInput } from './scroll-snap-input';
@@ -21,6 +22,7 @@ import type { WeaponCycleOffset } from './weapon-cycle';
 import type { WeaponMechanicEvent } from './weapon-mechanics';
 import type { PlayerLightFireFlashConfig } from './weapons';
 import type { PostEffectsOptions } from './post-effects';
+import type { WeaponFireTrailConfig } from './trail-particles';
 import type { ViewFrameState } from './fps-camera';
 
 const ENABLE_LIGHTING_THEATRE_HELPER = false;
@@ -76,6 +78,11 @@ type PlayerLightFlashState = {
   restoreIntensity: number;
 };
 
+type PendingFireTrail = {
+  config: WeaponFireTrailConfig;
+  target: THREE.Vector3;
+};
+
 export class Game {
   private readonly fpsCamera: FpsCamera;
   private readonly inputController: InputController;
@@ -91,7 +98,25 @@ export class Game {
     GLOBAL_LIGHT_GROUND_COLOR,
     GLOBAL_LIGHT_INTENSITY,
   );
+  private readonly fireTrailAimDirection = new THREE.Vector3();
+  private readonly fireTrailRay = new THREE.Ray();
+  private readonly fireTrailRayHit = {
+    distance: 0,
+    hit: false,
+    normal: new THREE.Vector3(0, 1, 0),
+    point: new THREE.Vector3(),
+  };
+  private readonly fireTrailSkyHit = {
+    distance: 0,
+    hit: false,
+    normal: new THREE.Vector3(),
+    point: new THREE.Vector3(),
+  };
+  private readonly fireTrailStart = new THREE.Vector3();
   private readonly playerLightRig = new THREE.Object3D();
+  private readonly pendingFireTrailRequests: WeaponFireTrailConfig[] = [];
+  private readonly pendingFireTrails: PendingFireTrail[] = [];
+  private readonly particles = new ParticlesManager();
   private readonly renderer: WebGPURenderer;
   private readonly scene = new THREE.Scene();
   private readonly scrollSnapInput: ScrollSnapInput;
@@ -181,6 +206,7 @@ export class Game {
     this.scene.add(this.soundManager.object);
     this.scene.add(this.skybox.object);
     this.scene.add(this.terrain.object);
+    this.scene.add(this.particles.object);
     for (const weapon of this.weapons) {
       this.weaponScene.add(weapon.object);
     }
@@ -207,6 +233,7 @@ export class Game {
     this.lightingTheatreHelper?.dispose();
     this.weaponTheatreHelper?.dispose();
     this.soundManager.dispose();
+    this.particles.dispose();
     this.skybox.dispose();
     this.terrain.dispose();
     for (const weapon of this.weapons) {
@@ -309,10 +336,15 @@ export class Game {
       this.setActiveWeaponSlot(cycleState.currentSlot);
     }
 
+    const aimRecoilFrame = this.weaponRecoil.update(delta);
+    this.fpsCamera.setRecoilAngles(aimRecoilFrame.cameraRotation);
+    const aimViewFrame = this.fpsCamera.updateView(0, playerFrame);
+
     this.handleWeaponMechanicEvents(this.activeWeaponMechanics.update(delta, input.attackHeld));
-    const recoilFrame = this.weaponRecoil.update(delta);
+    this.resolvePendingFireTrailTargets(aimViewFrame);
+    const recoilFrame = this.weaponRecoil.getFrame();
     this.fpsCamera.setRecoilAngles(recoilFrame.cameraRotation);
-    const viewFrame = this.fpsCamera.updateView(delta, playerFrame);
+    const viewFrame = this.fpsCamera.updateView(0, playerFrame);
     this.skybox.update(viewFrame.origin);
     this.updateLightRigs(viewFrame);
 
@@ -337,6 +369,8 @@ export class Game {
       },
       this.weaponCycle.getPresentationOffset(this.weaponCycleOffset),
     );
+    this.emitPendingFireTrails();
+    this.particles.update(delta);
     this.renderFrame(delta, viewFrame);
     this.weaponLighting.updateFrame();
     this.updatePlayerLightFlashFrame();
@@ -364,6 +398,7 @@ export class Game {
 
   private handleResize = () => {
     this.fpsCamera.resize(window.innerWidth, window.innerHeight);
+    this.particles.resize(window.innerWidth, window.innerHeight);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.showViewportInfo();
   };
@@ -457,6 +492,7 @@ export class Game {
       if (event.type === 'weapon:round-fired') {
         this.weaponLighting.flash(this.activeWeaponDefinition.fireLightFlash ?? []);
         this.weaponRecoil.fire();
+        this.queueFireTrailRequest();
         this.flashPlayerLightOnFire(this.activeWeaponDefinition.playerLightFireFlash);
       }
     }
@@ -467,6 +503,67 @@ export class Game {
 
     this.app.dataset.weaponMechanicEvent = latestEvent.type;
     this.app.dataset.weaponShotSequence = String(latestEvent.shotSequence);
+  }
+
+  private queueFireTrailRequest() {
+    const config = this.activeWeaponDefinition.fireTrail;
+
+    if (config === undefined || config.enabled === false) {
+      return;
+    }
+
+    this.pendingFireTrailRequests.push(config);
+  }
+
+  private resolvePendingFireTrailTargets(aimViewFrame: ViewFrameState) {
+    if (this.pendingFireTrailRequests.length === 0) {
+      return;
+    }
+
+    this.getAimDirection(aimViewFrame, this.fireTrailAimDirection);
+    this.fireTrailRay.set(aimViewFrame.origin, this.fireTrailAimDirection);
+    this.terrain.raycast(this.fireTrailRay, this.fireTrailRayHit);
+
+    if (!this.fireTrailRayHit.hit) {
+      this.skybox.raycast(this.fireTrailRay, this.fireTrailSkyHit, aimViewFrame.origin);
+    }
+
+    for (const config of this.pendingFireTrailRequests) {
+      this.pendingFireTrails.push({
+        config,
+        target: (this.fireTrailRayHit.hit ? this.fireTrailRayHit.point : this.fireTrailSkyHit.point).clone(),
+      });
+    }
+
+    this.pendingFireTrailRequests.length = 0;
+  }
+
+  private emitPendingFireTrails() {
+    if (this.pendingFireTrails.length === 0) {
+      return;
+    }
+
+    for (const pending of this.pendingFireTrails) {
+      this.weaponLighting.getFireOrigin(this.fireTrailStart, pending.config.firePlaneName);
+      console.log('[fire-trail] emit', {
+        source: vectorToLog(this.fireTrailStart),
+        target: vectorToLog(pending.target),
+      });
+      this.particles.emitTrail({
+        config: pending.config,
+        end: pending.target,
+        start: this.fireTrailStart,
+      });
+    }
+
+    this.pendingFireTrails.length = 0;
+  }
+
+  private getAimDirection(viewFrame: ViewFrameState, target: THREE.Vector3) {
+    return target
+      .set(0, 0, -1)
+      .applyQuaternion(viewFrame.quaternion)
+      .normalize();
   }
 
   private updateWeaponMechanicsDataset() {
@@ -588,4 +685,12 @@ function formatDpr(dpr: number) {
 
 function randomCentered(maxOffset: number) {
   return (Math.random() * 2 - 1) * Math.max(maxOffset, 0);
+}
+
+function vectorToLog(vector: THREE.Vector3) {
+  return {
+    x: Number(vector.x.toFixed(4)),
+    y: Number(vector.y.toFixed(4)),
+    z: Number(vector.z.toFixed(4)),
+  };
 }

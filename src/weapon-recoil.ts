@@ -73,6 +73,11 @@ export class WeaponRecoilController {
     clampEulerDegrees(this.cameraRotation, config.maxCameraRotationDegrees, DEFAULT_MAX_CAMERA_ROTATION_DEGREES);
     clampVectorAbs(this.weaponOffset, config.maxWeaponPosition ?? DEFAULT_MAX_WEAPON_POSITION);
     clampEulerDegrees(this.weaponRotation, config.maxWeaponRotationDegrees, DEFAULT_MAX_WEAPON_ROTATION_DEGREES);
+    this.writeFrame();
+  }
+
+  getFrame(): WeaponRecoilFrame {
+    return this.frame;
   }
 
   reset() {

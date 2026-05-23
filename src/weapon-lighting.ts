@@ -99,6 +99,20 @@ export class WeaponLighting {
     return this.firePlanes.map((plane) => plane.mesh);
   }
 
+  getFireOrigin(target = new THREE.Vector3(), firePlaneName?: string): THREE.Vector3 {
+    const firePlane = firePlaneName !== undefined
+      ? this.firePlanesByName.get(firePlaneName)
+      : this.firePlanes[0];
+
+    if (firePlane !== undefined) {
+      firePlane.mesh.updateWorldMatrix(true, false);
+      return firePlane.mesh.getWorldPosition(target);
+    }
+
+    this.object.updateWorldMatrix(true, false);
+    return this.object.getWorldPosition(target);
+  }
+
   setLights(configs: WeaponLightConfig[]) {
     this.clearLights();
 

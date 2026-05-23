@@ -3,6 +3,7 @@ import type { WeaponOptions } from '../weapon';
 import type { WeaponFirePlaneConfig, WeaponLightConfig, WeaponLightFlashConfig } from '../weapon-lighting';
 import type { WeaponMechanicsConfig } from '../weapon-mechanics';
 import type { WeaponRecoilConfig } from '../weapon-recoil';
+import type { WeaponFireTrailConfig } from '../trail-particles';
 
 export type PlayerLightFireFlashConfig = {
   color: THREE.ColorRepresentation;
@@ -21,6 +22,7 @@ export type WeaponDefinition = {
   lights: WeaponLightConfig[];
   fireLightFlash?: WeaponLightFlashConfig[];
   firePlanes?: WeaponFirePlaneConfig[];
+  fireTrail?: WeaponFireTrailConfig;
   playerLightFireFlash?: PlayerLightFireFlashConfig;
   recoil?: WeaponRecoilConfig;
 };

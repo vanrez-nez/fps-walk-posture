@@ -39,6 +39,13 @@ export type TerrainMovementTrace = {
   position: THREE.Vector3;
 };
 
+export type TerrainRayHit = {
+  distance: number;
+  hit: boolean;
+  normal: THREE.Vector3;
+  point: THREE.Vector3;
+};
+
 export class Terrain {
   readonly object = new THREE.Group();
 
@@ -137,6 +144,30 @@ export class Terrain {
     };
   }
 
+  raycast(ray: THREE.Ray, target = createTerrainRayHit()): TerrainRayHit {
+    const directionY = ray.direction.y;
+
+    if (Math.abs(directionY) > Number.EPSILON) {
+      const distance = (PLANE_HEIGHT - ray.origin.y) / directionY;
+
+      if (distance >= 0) {
+        target.distance = distance;
+        target.hit = true;
+        target.normal.set(0, 1, 0);
+        ray.at(distance, target.point);
+
+        return target;
+      }
+    }
+
+    target.distance = 0;
+    target.hit = false;
+    target.normal.set(0, 1, 0);
+    target.point.copy(ray.origin);
+
+    return target;
+  }
+
   private validateOptions(gridSize: number, tileSize: number, textureWorldSize: number) {
     if (!Number.isInteger(gridSize) || gridSize < 1 || gridSize % 2 === 0) {
       throw new Error('Terrain gridSize must be an odd positive integer.');
@@ -150,6 +181,15 @@ export class Terrain {
       throw new Error('Terrain textureWorldSize must be greater than zero.');
     }
   }
+}
+
+function createTerrainRayHit(): TerrainRayHit {
+  return {
+    distance: 0,
+    hit: false,
+    normal: new THREE.Vector3(0, 1, 0),
+    point: new THREE.Vector3(),
+  };
 }
 
 function createGroundHit(): TerrainGroundHit {

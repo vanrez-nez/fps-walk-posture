@@ -3,6 +3,9 @@ import type { ScrollSnapInput } from './scroll-snap-input';
 const MOVEMENT_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 const SPRINT_KEYS = new Set(['ShiftLeft', 'ShiftRight']);
 const CROUCH_KEYS = new Set(['ControlLeft', 'ControlRight', 'KeyC']);
+const PRIMARY_MOUSE_BUTTON = 0;
+const SECONDARY_MOUSE_BUTTON = 2;
+const PRIMARY_ACQUIRE_SUPPRESS_MS = 500;
 const WEAPON_SLOT_KEYS = new Map([
   ['Digit1', 1],
   ['Digit2', 2],
@@ -47,9 +50,12 @@ export class InputController {
 
   private isDragging = false;
   private isPointerLocked = false;
+  private hasAttemptedGameCapture = false;
   private jumpPressed = false;
   private lookX = 0;
   private lookY = 0;
+  private primaryAcquireSuppressTimeout = 0;
+  private suppressPrimaryButtonUntilRelease = false;
   private weaponNext = false;
   private weaponPrevious = false;
   private weaponSlot: number | null = null;
@@ -74,6 +80,7 @@ export class InputController {
     this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.domElement.removeEventListener('mousedown', this.handleMouseDown);
     this.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    window.clearTimeout(this.primaryAcquireSuppressTimeout);
   }
 
   sampleFrame(): InputSnapshot {
@@ -175,14 +182,28 @@ export class InputController {
   private beginMouseButton(event: MouseEvent | PointerEvent) {
     this.domElement.focus({ preventScroll: true });
 
-    if (event.button === 0 || event.button === 2) {
+    if (event.button === PRIMARY_MOUSE_BUTTON || event.button === SECONDARY_MOUSE_BUTTON) {
       event.preventDefault();
+    }
+
+    if (this.shouldUsePrimaryClickToAcquire(event.button)) {
+      this.hasAttemptedGameCapture = true;
+      this.suppressPrimaryButtonUntilRelease = true;
+      this.mouseButtons.delete(PRIMARY_MOUSE_BUTTON);
+      this.isDragging = false;
+      this.schedulePrimaryAcquireSuppressFallback();
+      void this.requestPointerLock();
+      return;
+    }
+
+    if (event.button === PRIMARY_MOUSE_BUTTON && this.suppressPrimaryButtonUntilRelease) {
+      return;
     }
 
     const wasHeld = this.mouseButtons.has(event.button);
     this.mouseButtons.add(event.button);
 
-    if (event.button !== 0 || wasHeld) {
+    if (event.button !== PRIMARY_MOUSE_BUTTON || wasHeld) {
       return;
     }
 
@@ -204,7 +225,8 @@ export class InputController {
 
     this.mouseButtons.delete(event.button);
 
-    if (event.button === 0) {
+    if (event.button === PRIMARY_MOUSE_BUTTON) {
+      this.clearPrimaryAcquireSuppression();
       this.isDragging = false;
 
       if (wasHeld) {
@@ -251,6 +273,7 @@ export class InputController {
 
     this.keys.clear();
     this.mouseButtons.clear();
+    this.hasAttemptedGameCapture = false;
     this.isDragging = false;
     this.lookX = 0;
     this.lookY = 0;
@@ -263,6 +286,26 @@ export class InputController {
     if (hadAttack) {
       this.options.onAttackReleased?.();
     }
+
+    this.clearPrimaryAcquireSuppression();
+  }
+
+  private shouldUsePrimaryClickToAcquire(button: number) {
+    return button === PRIMARY_MOUSE_BUTTON && !this.isPointerLocked && !this.hasAttemptedGameCapture;
+  }
+
+  private schedulePrimaryAcquireSuppressFallback() {
+    window.clearTimeout(this.primaryAcquireSuppressTimeout);
+    this.primaryAcquireSuppressTimeout = window.setTimeout(() => {
+      this.suppressPrimaryButtonUntilRelease = false;
+      this.primaryAcquireSuppressTimeout = 0;
+    }, PRIMARY_ACQUIRE_SUPPRESS_MS);
+  }
+
+  private clearPrimaryAcquireSuppression() {
+    this.suppressPrimaryButtonUntilRelease = false;
+    window.clearTimeout(this.primaryAcquireSuppressTimeout);
+    this.primaryAcquireSuppressTimeout = 0;
   }
 
   private async requestPointerLock() {

@@ -124,4 +124,16 @@ export const DESERT_EAGLE_50AE: WeaponDefinition = {
       textureUrl: FIRE_FLARE_TEXTURE_URL,
     },
   ],
+  fireTrail: {
+    color: 0xfff1bd,
+    depthTest: false,
+    firePlaneName: 'desert-eagle-fire-flare',
+    gradientColor: 0xff6428,
+    maxParticles: 24,
+    maxTravelDistance: 260,
+    opacity: 0.9,
+    speed: 1500,
+    thickness: 3.5,
+    trailLength: 14,
+  },
 };
