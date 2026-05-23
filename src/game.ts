@@ -43,11 +43,15 @@ const TERRAIN_TILE_SIZE = 100;
 const VIEWPORT_INFO_HIDE_DELAY_MS = 3000;
 const POST_EFFECTS_OPTIONS: PostEffectsOptions = {
   turnBlur: {
-    deadzonePixels: 10,
+    attackSeconds: 0.035,
+    deadzonePixels: 5,
+    disableThresholdPixels: 0.03,
+    easeOutPower: 2,
+    easeOutSeconds: 0.16,
     enabled: true,
-    maxPixels: 8,
-    rampPower: 2.6,
-    strength: 5,
+    maxPixels: 16,
+    rampPower: 1,
+    strength: 1,
   },
 };
 
@@ -245,6 +249,7 @@ export class Game {
       {
         view: viewFrame,
         playerVelocity: playerFrame.velocity,
+        grounded: playerFrame.grounded,
         bobPhase: playerFrame.bobPhase,
         bobFade: playerFrame.bobFade,
         bobSin: playerFrame.bobSin,
@@ -259,7 +264,7 @@ export class Game {
       },
       this.weaponCycle.getPresentationOffset(this.weaponCycleOffset),
     );
-    if (this.postEffects?.hasEnabledEffects === true && this.postEffects.update({ camera: this.fpsCamera.camera, view: viewFrame })) {
+    if (this.postEffects?.hasEnabledEffects === true && this.postEffects.update({ camera: this.fpsCamera.camera, delta, view: viewFrame })) {
       this.postEffects.render();
     } else {
       this.renderer.render(this.scene, this.fpsCamera.camera);

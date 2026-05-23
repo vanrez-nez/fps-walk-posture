@@ -19,7 +19,11 @@ import {
 import type { ViewFrameState } from './fps-camera';
 
 const DEFAULT_TURN_BLUR_OPTIONS: TurnBlurOptions = {
+  attackSeconds: 0.035,
   deadzonePixels: 1.2,
+  disableThresholdPixels: 0.03,
+  easeOutPower: 2,
+  easeOutSeconds: 0.16,
   enabled: false,
   maxPixels: 32,
   rampPower: 1.6,
@@ -29,7 +33,11 @@ const DEFAULT_TURN_BLUR_OPTIONS: TurnBlurOptions = {
 const DIRECTIONAL_BLUR_TAPS = 8;
 
 export type TurnBlurOptions = {
+  attackSeconds: number;
   deadzonePixels: number;
+  disableThresholdPixels: number;
+  easeOutPower: number;
+  easeOutSeconds: number;
   enabled: boolean;
   maxPixels: number;
   rampPower: number;
@@ -42,6 +50,7 @@ export type PostEffectsOptions = {
 
 export type PostEffectsFrame = {
   camera: THREE.PerspectiveCamera;
+  delta: number;
   view: ViewFrameState;
 };
 
@@ -53,6 +62,7 @@ export class PostEffects {
   private readonly viewForward = new THREE.Vector3();
 
   private active = false;
+  private currentBlurPixels = 0;
   private pipeline: RenderPipeline | null = null;
   private previousYaw: number | null = null;
   private scenePass: ReturnType<typeof pass> | null = null;
@@ -106,6 +116,7 @@ export class PostEffects {
 
   private resetTurnBlur() {
     this.active = false;
+    this.currentBlurPixels = 0;
     this.previousYaw = null;
     this.blurPixels.set(0, 0);
   }
@@ -122,7 +133,7 @@ export class PostEffects {
     return this.pipeline;
   }
 
-  private updateTurnBlur({ camera, view }: PostEffectsFrame) {
+  private updateTurnBlur({ camera, delta, view }: PostEffectsFrame) {
     if (!this.turnBlur.enabled) {
       this.resetTurnBlur();
       return false;
@@ -132,6 +143,7 @@ export class PostEffects {
 
     if (this.previousYaw === null) {
       this.previousYaw = viewYaw;
+      this.currentBlurPixels = 0;
       this.blurPixels.set(0, 0);
       return false;
     }
@@ -145,11 +157,21 @@ export class PostEffects {
     const rawPixels = horizontalFov > 0
       ? (deltaYaw / horizontalFov) * width * this.turnBlur.strength
       : 0;
-    const blurPixels = shapeBlurPixels(rawPixels, this.turnBlur);
+    const targetBlurPixels = shapeBlurPixels(rawPixels, this.turnBlur);
+
+    this.currentBlurPixels = easeBlurPixels(
+      this.currentBlurPixels,
+      targetBlurPixels,
+      delta,
+      this.turnBlur,
+    );
+
+    const active = Math.abs(this.currentBlurPixels) > this.turnBlur.disableThresholdPixels;
+    const blurPixels = active ? this.currentBlurPixels : 0;
 
     this.blurPixels.set(blurPixels, 0);
 
-    return blurPixels !== 0;
+    return active;
   }
 
   private getViewYaw(view: ViewFrameState) {
@@ -180,6 +202,10 @@ function createTurnBlurOptions(options: Partial<TurnBlurOptions> = {}): TurnBlur
 
   return {
     deadzonePixels: Math.max(finiteOrDefault(candidate.deadzonePixels, DEFAULT_TURN_BLUR_OPTIONS.deadzonePixels), 0),
+    attackSeconds: Math.max(finiteOrDefault(candidate.attackSeconds, DEFAULT_TURN_BLUR_OPTIONS.attackSeconds), 0),
+    disableThresholdPixels: Math.max(finiteOrDefault(candidate.disableThresholdPixels, DEFAULT_TURN_BLUR_OPTIONS.disableThresholdPixels), 0),
+    easeOutPower: Math.max(finiteOrDefault(candidate.easeOutPower, DEFAULT_TURN_BLUR_OPTIONS.easeOutPower), 0.001),
+    easeOutSeconds: Math.max(finiteOrDefault(candidate.easeOutSeconds, DEFAULT_TURN_BLUR_OPTIONS.easeOutSeconds), 0),
     enabled: candidate.enabled,
     maxPixels: Math.max(finiteOrDefault(candidate.maxPixels, DEFAULT_TURN_BLUR_OPTIONS.maxPixels), 0),
     rampPower: Math.max(finiteOrDefault(candidate.rampPower, DEFAULT_TURN_BLUR_OPTIONS.rampPower), 0.001),
@@ -216,6 +242,26 @@ function shapeBlurPixels(rawPixels: number, options: TurnBlurOptions) {
   const curved = Math.pow(normalized, options.rampPower) * maxPixels;
 
   return Math.sign(rawPixels) * curved;
+}
+
+function easeBlurPixels(current: number, target: number, delta: number, options: TurnBlurOptions) {
+  if (!Number.isFinite(current) || !Number.isFinite(target)) {
+    return 0;
+  }
+
+  const signChanged = current !== 0 && target !== 0 && Math.sign(current) !== Math.sign(target);
+  const start = signChanged ? 0 : current;
+
+  if (start === target) {
+    return start;
+  }
+
+  const isIncreasing = Math.abs(target) > Math.abs(start);
+  const seconds = isIncreasing ? options.attackSeconds : options.easeOutSeconds;
+  const progress = seconds > 0 ? THREE.MathUtils.clamp(delta / seconds, 0, 1) : 1;
+  const easedProgress = 1 - Math.pow(1 - progress, options.easeOutPower);
+
+  return start + (target - start) * easedProgress;
 }
 
 function shortestAngleDelta(from: number, to: number) {

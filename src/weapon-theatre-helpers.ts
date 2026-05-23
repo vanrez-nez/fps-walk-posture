@@ -25,6 +25,10 @@ type WeaponTheatreValues = {
     lateralScale: number;
     verticalScale: number;
   };
+  idleBreath: {
+    intensity: number;
+    scale: number;
+  };
   landing: {
     dropScale: number;
   };
@@ -86,6 +90,16 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
           step: 0.00005,
         }),
       },
+      idleBreath: {
+        intensity: fixedStepNumber(presentationTuning.idleBreathIntensity, {
+          range: [0, 2],
+          step: 0.005,
+        }),
+        scale: fixedStepNumber(presentationTuning.idleBreathScale, {
+          range: [0, 3],
+          step: 0.005,
+        }),
+      },
       landing: {
         dropScale: fixedStepNumber(presentationTuning.landingDropScale, { range: [0, 0.3], step: 0.0005 }),
       },
@@ -132,6 +146,8 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
     weapon.setPresentationTuning({
       bobLateralScale: values.bob.lateralScale,
       bobVerticalScale: values.bob.verticalScale,
+      idleBreathIntensity: values.idleBreath.intensity,
+      idleBreathScale: values.idleBreath.scale,
       landingDropScale: values.landing.dropScale,
       movementLagDuration: values.movementLag.duration,
       movementLagMax: values.movementLag.max,

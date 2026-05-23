@@ -6,6 +6,16 @@ import type { WeaponCycleOffset } from './weapon-cycle';
 const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const DEFAULT_BASE_ROTATION = new THREE.Euler(0, Math.PI, 0, 'YXZ');
 const DEFAULT_TARGET_SIZE = 0.48;
+const IDLE_BREATH_BASE_RATE = 0.42;
+const IDLE_BREATH_FADE_IN_RATE = 2.8;
+const IDLE_BREATH_FADE_OUT_RATE = 9;
+const IDLE_BREATH_POSITION_X = 0.0015;
+const IDLE_BREATH_POSITION_Y = 0.006;
+const IDLE_BREATH_POSITION_Z = 0.0035;
+const IDLE_BREATH_ROTATION_PITCH = THREE.MathUtils.degToRad(0.22);
+const IDLE_BREATH_ROTATION_ROLL = THREE.MathUtils.degToRad(0.12);
+const IDLE_BREATH_ROTATION_YAW = THREE.MathUtils.degToRad(0.08);
+const IDLE_BREATH_SPEED_REFERENCE = 1.4;
 const MAX_MOVEMENT_LAG_EVENTS = 16;
 const MAX_TURN_RESPONSE_FRAMES = 64;
 const MIN_MOVEMENT_LAG_DURATION = 0.001;
@@ -15,6 +25,8 @@ const MIN_TURN_RESPONSE_FRAMES = 1;
 const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
   bobLateralScale: 0.035,
   bobVerticalScale: 0.01,
+  idleBreathIntensity: 1,
+  idleBreathScale: 1,
   landingDropScale: 0.015,
   movementLagDuration: 0.4,
   movementLagMax: 0.025,
@@ -28,6 +40,8 @@ const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
 export type WeaponPresentationTuning = {
   bobLateralScale: number;
   bobVerticalScale: number;
+  idleBreathIntensity: number;
+  idleBreathScale: number;
   landingDropScale: number;
   movementLagDuration: number;
   movementLagMax: number;
@@ -69,6 +83,7 @@ export type WeaponOptions = {
 export type WeaponPresentationFrame = {
   view: ViewFrameState;
   playerVelocity: THREE.Vector3;
+  grounded: boolean;
   bobPhase: number;
   bobFade: number;
   bobSin: number;
@@ -91,6 +106,9 @@ export class Weapon {
   private readonly cameraRight = new THREE.Vector3();
   private readonly cameraUp = new THREE.Vector3();
   private readonly cycleQuaternion = new THREE.Quaternion();
+  private readonly idleBreathEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly idleBreathOffset = new THREE.Vector3();
+  private readonly idleBreathRotation = new THREE.Quaternion();
   private readonly loader = new GLTFLoader();
   private readonly localOffset = new THREE.Vector3();
   private readonly localRotation = new THREE.Quaternion();
@@ -109,6 +127,7 @@ export class Weapon {
   private nextMovementLagEvent = 0;
   private presentationTuning: WeaponPresentationTuning;
   private presentationTime = 0;
+  private idleBreathWeight = 0;
   private previousMoveX = 0;
   private previousMoveZ = 0;
   private previousViewPitch = 0;
@@ -204,7 +223,7 @@ export class Weapon {
   update(delta: number, frame: WeaponPresentationFrame, cycleOffset: WeaponCycleOffset) {
     this.presentationTime += Math.max(delta, 0);
     this.updateCameraAxes(frame.view.quaternion);
-    this.updateLocalOffset(frame);
+    this.updateLocalOffset(delta, frame);
     this.updateTurnLag(delta, frame.view);
 
     this.object.position.copy(frame.view.origin);
@@ -219,6 +238,7 @@ export class Weapon {
     this.localRotation
       .copy(frame.view.quaternion)
       .multiply(this.turnLagRotation)
+      .multiply(this.idleBreathRotation)
       .multiply(this.modelRotation)
       .multiply(this.cycleQuaternion);
 
@@ -243,7 +263,7 @@ export class Weapon {
     this.cameraForward.set(0, 0, -1).applyQuaternion(viewQuaternion);
   }
 
-  private updateLocalOffset(frame: WeaponPresentationFrame) {
+  private updateLocalOffset(delta: number, frame: WeaponPresentationFrame) {
     const tuning = this.presentationTuning;
     const horizontalSpeed = Math.hypot(frame.playerVelocity.x, frame.playerVelocity.z);
     const speedFraction = THREE.MathUtils.clamp(horizontalSpeed / tuning.speedReference, 0, 1);
@@ -251,11 +271,52 @@ export class Weapon {
     const bobY = frame.bobSin * tuning.bobVerticalScale * speedFraction;
 
     this.updateMovementLag(frame);
+    this.updateIdleBreath(delta, frame, horizontalSpeed);
 
     this.localOffset.copy(this.baseOffset);
-    this.localOffset.x += bobX + this.movementLag.x;
-    this.localOffset.y += bobY + this.movementLag.y - frame.landingImpulse * tuning.landingDropScale;
-    this.localOffset.z += this.movementLag.z;
+    this.localOffset.x += bobX + this.movementLag.x + this.idleBreathOffset.x;
+    this.localOffset.y += bobY + this.movementLag.y + this.idleBreathOffset.y - frame.landingImpulse * tuning.landingDropScale;
+    this.localOffset.z += this.movementLag.z + this.idleBreathOffset.z;
+  }
+
+  private updateIdleBreath(delta: number, frame: WeaponPresentationFrame, horizontalSpeed: number) {
+    const tuning = this.presentationTuning;
+    const movementActivity = THREE.MathUtils.clamp(horizontalSpeed / IDLE_BREATH_SPEED_REFERENCE, 0, 1);
+    const landingActivity = THREE.MathUtils.clamp(frame.landingImpulse, 0, 1);
+    const recoilActivity = frame.recoil.active ? 1 : 0;
+    const airborneActivity = frame.grounded ? 0 : 1;
+    const activity = Math.max(movementActivity, frame.bobFade, landingActivity, recoilActivity, airborneActivity);
+    const targetWeight = THREE.MathUtils.clamp(1 - activity, 0, 1) * tuning.idleBreathIntensity;
+    const rate = targetWeight > this.idleBreathWeight ? IDLE_BREATH_FADE_IN_RATE : IDLE_BREATH_FADE_OUT_RATE;
+    const follow = 1 - Math.exp(-Math.max(delta, 0) * rate);
+
+    this.idleBreathWeight += (targetWeight - this.idleBreathWeight) * follow;
+
+    if (this.idleBreathWeight <= 0.0001 || tuning.idleBreathScale === 0) {
+      this.idleBreathWeight = 0;
+      this.idleBreathOffset.set(0, 0, 0);
+      this.idleBreathRotation.identity();
+      return;
+    }
+
+    const phase = this.presentationTime * Math.PI * 2 * IDLE_BREATH_BASE_RATE;
+    const halfPhase = phase * 0.5;
+    const breath = Math.sin(phase);
+    const slowBreath = Math.sin(halfPhase + 0.65);
+    const scale = this.idleBreathWeight * tuning.idleBreathScale;
+
+    this.idleBreathOffset.set(
+      slowBreath * IDLE_BREATH_POSITION_X * scale,
+      breath * IDLE_BREATH_POSITION_Y * scale,
+      (1 - Math.cos(phase)) * IDLE_BREATH_POSITION_Z * scale,
+    );
+    this.idleBreathEuler.set(
+      breath * IDLE_BREATH_ROTATION_PITCH * scale,
+      slowBreath * IDLE_BREATH_ROTATION_YAW * scale,
+      -slowBreath * IDLE_BREATH_ROTATION_ROLL * scale,
+      'YXZ',
+    );
+    this.idleBreathRotation.setFromEuler(this.idleBreathEuler);
   }
 
   private updateMovementLag(frame: WeaponPresentationFrame) {
@@ -356,6 +417,8 @@ function createPresentationTuning(tuning: Partial<WeaponPresentationTuning> = {}
   return {
     bobLateralScale: nonNegativeOrDefault(candidate.bobLateralScale, DEFAULT_PRESENTATION_TUNING.bobLateralScale),
     bobVerticalScale: nonNegativeOrDefault(candidate.bobVerticalScale, DEFAULT_PRESENTATION_TUNING.bobVerticalScale),
+    idleBreathIntensity: nonNegativeOrDefault(candidate.idleBreathIntensity, DEFAULT_PRESENTATION_TUNING.idleBreathIntensity),
+    idleBreathScale: nonNegativeOrDefault(candidate.idleBreathScale, DEFAULT_PRESENTATION_TUNING.idleBreathScale),
     landingDropScale: nonNegativeOrDefault(candidate.landingDropScale, DEFAULT_PRESENTATION_TUNING.landingDropScale),
     movementLagDuration: Math.max(
       finiteOrDefault(candidate.movementLagDuration, DEFAULT_PRESENTATION_TUNING.movementLagDuration),
