@@ -7,10 +7,10 @@ const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const DEFAULT_BASE_ROTATION = new THREE.Euler(0, Math.PI, 0, 'YXZ');
 const DEFAULT_TARGET_SIZE = 0.48;
 const MAX_MOVEMENT_LAG_EVENTS = 16;
-const MAX_TURN_HISTORY_SAMPLES = 64;
+const MAX_TURN_RESPONSE_FRAMES = 64;
 const MIN_MOVEMENT_LAG_DURATION = 0.001;
 const MIN_SPEED_REFERENCE = 0.01;
-const MIN_TURN_AVERAGE_FRAMES = 1;
+const MIN_TURN_RESPONSE_FRAMES = 1;
 
 const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
   bobLateralScale: 0.035,
@@ -45,9 +45,16 @@ type MovementLagEvent = {
   z: number;
 };
 
-type TurnHistorySample = {
-  pitch: number;
-  yaw: number;
+export type WeaponDebugState = {
+  localOffset: THREE.Vector3;
+  movementLag: THREE.Vector3;
+  objectPosition: THREE.Vector3;
+  objectQuaternion: THREE.Quaternion;
+  presentationTime: number;
+  rawTurnLagEuler: THREE.Euler;
+  turnLagLimitDegrees: number;
+  turnLagEuler: THREE.Euler;
+  turnLagQuaternion: THREE.Quaternion;
 };
 
 export type WeaponOptions = {
@@ -89,19 +96,24 @@ export class Weapon {
   private readonly modelRotation = new THREE.Quaternion();
   private readonly movementLag = new THREE.Vector3();
   private readonly movementLagEvents = createMovementLagEvents();
+  private readonly debugRawTurnLagEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly debugTurnLagEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly targetSize: number;
+  private readonly turnLagEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly turnLagRotation = new THREE.Quaternion();
-  private readonly turnHistory = createTurnHistorySamples();
   private readonly url: string;
   private baseScale: number;
+  private hasPreviousViewAngles = false;
   private movementLagEventCount = 0;
   private nextMovementLagEvent = 0;
   private presentationTuning: WeaponPresentationTuning;
   private presentationTime = 0;
   private previousMoveX = 0;
   private previousMoveZ = 0;
-  private nextTurnHistorySample = 0;
-  private turnHistoryCount = 0;
+  private previousViewPitch = 0;
+  private previousViewYaw = 0;
+  private turnLagPitch = 0;
+  private turnLagYaw = 0;
 
   constructor(options: WeaponOptions) {
     this.object.name = 'weapon';
@@ -151,6 +163,22 @@ export class Weapon {
     return { ...this.presentationTuning };
   }
 
+  getDebugState(): WeaponDebugState {
+    this.debugTurnLagEuler.setFromQuaternion(this.turnLagRotation, 'YXZ');
+
+    return {
+      localOffset: this.localOffset.clone(),
+      movementLag: this.movementLag.clone(),
+      objectPosition: this.object.position.clone(),
+      objectQuaternion: this.object.quaternion.clone(),
+      presentationTime: this.presentationTime,
+      rawTurnLagEuler: this.debugRawTurnLagEuler.clone(),
+      turnLagLimitDegrees: this.presentationTuning.turnLagMaxDegrees,
+      turnLagEuler: this.debugTurnLagEuler.clone(),
+      turnLagQuaternion: this.turnLagRotation.clone(),
+    };
+  }
+
   setBaseOffset(offset: THREE.Vector3) {
     this.baseOffset.copy(offset);
   }
@@ -176,7 +204,7 @@ export class Weapon {
     this.presentationTime += Math.max(delta, 0);
     this.updateCameraAxes(frame.view.quaternion);
     this.updateLocalOffset(frame);
-    this.updateTurnLag(frame.view);
+    this.updateTurnLag(delta, frame.view);
 
     this.object.position.copy(frame.view.origin);
     this.object.position.addScaledVector(this.cameraRight, this.localOffset.x);
@@ -189,8 +217,8 @@ export class Weapon {
     this.cycleQuaternion.setFromEuler(cycleOffset.rotation);
     this.localRotation
       .copy(frame.view.quaternion)
-      .multiply(this.modelRotation)
       .multiply(this.turnLagRotation)
+      .multiply(this.modelRotation)
       .multiply(this.cycleQuaternion);
 
     this.object.quaternion.copy(this.localRotation);
@@ -285,57 +313,39 @@ export class Weapon {
     this.movementLagEventCount = Math.min(this.movementLagEventCount + 1, MAX_MOVEMENT_LAG_EVENTS);
   }
 
-  private updateTurnLag(view: ViewFrameState) {
+  private updateTurnLag(delta: number, view: ViewFrameState) {
     const tuning = this.presentationTuning;
-    this.addTurnHistorySample(view.pitch, view.yaw);
+    const responseFrames = Math.max(tuning.turnLagAverageFrames, MIN_TURN_RESPONSE_FRAMES);
+    const responseTime = responseFrames / 60;
+    const frameLagSeconds = Math.max(responseFrames - 1, 0) / 120;
+    const maxRadians = THREE.MathUtils.degToRad(tuning.turnLagMaxDegrees);
 
-    const sampleCount = Math.min(Math.round(tuning.turnLagAverageFrames), this.turnHistoryCount);
-
-    if (sampleCount <= 1) {
+    if (!this.hasPreviousViewAngles) {
+      this.hasPreviousViewAngles = true;
+      this.previousViewPitch = view.pitch;
+      this.previousViewYaw = view.yaw;
+      this.debugRawTurnLagEuler.set(0, 0, 0, 'YXZ');
       this.turnLagRotation.identity();
       return;
     }
 
-    let pitchDeltaSum = 0;
-    let yawDeltaSum = 0;
+    const safeDelta = Math.max(delta, 1 / 240);
+    const pitchVelocity = angleDelta(this.previousViewPitch, view.pitch) / safeDelta;
+    const yawVelocity = angleDelta(this.previousViewYaw, view.yaw) / safeDelta;
+    const rawPitchTarget = pitchVelocity * frameLagSeconds * tuning.turnLagScale;
+    const rawYawTarget = yawVelocity * frameLagSeconds * tuning.turnLagScale;
+    const pitchTarget = smoothTurnLagLimit(rawPitchTarget, maxRadians);
+    const yawTarget = smoothTurnLagLimit(rawYawTarget, maxRadians);
+    const follow = 1 - Math.exp(-safeDelta / responseTime);
 
-    for (let i = 1; i < sampleCount; i++) {
-      const index = (this.nextTurnHistorySample - 1 - i + MAX_TURN_HISTORY_SAMPLES) % MAX_TURN_HISTORY_SAMPLES;
-      const sample = this.turnHistory[index];
+    this.turnLagPitch += (pitchTarget - this.turnLagPitch) * follow;
+    this.turnLagYaw += (yawTarget - this.turnLagYaw) * follow;
+    this.previousViewPitch = view.pitch;
+    this.previousViewYaw = view.yaw;
+    this.debugRawTurnLagEuler.set(rawPitchTarget, rawYawTarget, 0, 'YXZ');
 
-      pitchDeltaSum += angleDelta(sample.pitch, view.pitch);
-      yawDeltaSum += angleDelta(sample.yaw, view.yaw);
-    }
-
-    const maxRadians = THREE.MathUtils.degToRad(tuning.turnLagMaxDegrees);
-    const pitchOffset = THREE.MathUtils.clamp(
-      (pitchDeltaSum / sampleCount) * tuning.turnLagScale,
-      -maxRadians,
-      maxRadians,
-    );
-    const yawOffset = THREE.MathUtils.clamp(
-      (yawDeltaSum / sampleCount) * tuning.turnLagScale,
-      -maxRadians,
-      maxRadians,
-    );
-
-    this.turnLagRotation.setFromEuler(
-      new THREE.Euler(
-        pitchOffset,
-        yawOffset,
-        0,
-        'YXZ',
-      ),
-    );
-  }
-
-  private addTurnHistorySample(pitch: number, yaw: number) {
-    const sample = this.turnHistory[this.nextTurnHistorySample];
-    sample.pitch = pitch;
-    sample.yaw = yaw;
-
-    this.nextTurnHistorySample = (this.nextTurnHistorySample + 1) % MAX_TURN_HISTORY_SAMPLES;
-    this.turnHistoryCount = Math.min(this.turnHistoryCount + 1, MAX_TURN_HISTORY_SAMPLES);
+    this.turnLagEuler.set(this.turnLagPitch, this.turnLagYaw, 0, 'YXZ');
+    this.turnLagRotation.setFromEuler(this.turnLagEuler);
   }
 }
 
@@ -355,8 +365,8 @@ function createPresentationTuning(tuning: Partial<WeaponPresentationTuning> = {}
     speedReference: Math.max(finiteOrDefault(candidate.speedReference, DEFAULT_PRESENTATION_TUNING.speedReference), MIN_SPEED_REFERENCE),
     turnLagAverageFrames: THREE.MathUtils.clamp(
       Math.round(finiteOrDefault(candidate.turnLagAverageFrames, DEFAULT_PRESENTATION_TUNING.turnLagAverageFrames)),
-      MIN_TURN_AVERAGE_FRAMES,
-      MAX_TURN_HISTORY_SAMPLES,
+      MIN_TURN_RESPONSE_FRAMES,
+      MAX_TURN_RESPONSE_FRAMES,
     ),
     turnLagMaxDegrees: nonNegativeOrDefault(candidate.turnLagMaxDegrees, DEFAULT_PRESENTATION_TUNING.turnLagMaxDegrees),
     turnLagScale: nonNegativeOrDefault(candidate.turnLagScale, DEFAULT_PRESENTATION_TUNING.turnLagScale),
@@ -367,19 +377,20 @@ function angleDelta(from: number, to: number) {
   return Math.atan2(Math.sin(from - to), Math.cos(from - to));
 }
 
+function smoothTurnLagLimit(value: number, maxMagnitude: number) {
+  if (!Number.isFinite(value) || maxMagnitude <= 0) {
+    return 0;
+  }
+
+  return Math.tanh(value / maxMagnitude) * maxMagnitude;
+}
+
 function createMovementLagEvents(): MovementLagEvent[] {
   return Array.from({ length: MAX_MOVEMENT_LAG_EVENTS }, () => ({
     time: Number.NEGATIVE_INFINITY,
     x: 0,
     y: 0,
     z: 0,
-  }));
-}
-
-function createTurnHistorySamples(): TurnHistorySample[] {
-  return Array.from({ length: MAX_TURN_HISTORY_SAMPLES }, () => ({
-    pitch: 0,
-    yaw: 0,
   }));
 }
 
