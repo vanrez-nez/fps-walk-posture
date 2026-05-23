@@ -113,13 +113,20 @@ export class FpsCamera {
   }
 
   update(delta: number, input: InputSnapshot, playerFrame: PlayerFrameState): ViewFrameState {
+    this.applyLookInput(input);
+    return this.updateView(delta, playerFrame);
+  }
+
+  applyLookInput(input: InputSnapshot) {
     this.yawValue -= input.lookX * this.lookSensitivity;
     this.pitch = THREE.MathUtils.clamp(
       this.pitch - input.lookY * this.lookSensitivity,
       this.minPitch,
       this.maxPitch,
     );
+  }
 
+  updateView(delta: number, playerFrame: PlayerFrameState): ViewFrameState {
     this.updateViewBob(playerFrame);
     this.updateRecoil(delta);
 

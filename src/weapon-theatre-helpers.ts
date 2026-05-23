@@ -29,6 +29,7 @@ type WeaponTheatreValues = {
     dropScale: number;
   };
   movementLag: {
+    duration: number;
     max: number;
     scale: number;
   };
@@ -36,9 +37,9 @@ type WeaponTheatreValues = {
     reference: number;
   };
   turnLag: {
-    pitchScale: number;
-    smoothing: number;
-    yawScale: number;
+    averageFrames: number;
+    maxDegrees: number;
+    scale: number;
   };
 };
 
@@ -89,6 +90,10 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
         dropScale: fixedStepNumber(presentationTuning.landingDropScale, { range: [0, 0.3], step: 0.0005 }),
       },
       movementLag: {
+        duration: fixedStepNumber(presentationTuning.movementLagDuration, {
+          range: [0.05, 1.2],
+          step: 0.005,
+        }),
         max: fixedStepNumber(presentationTuning.movementLagMax, { range: [0, 0.3], step: 0.0005 }),
         scale: fixedStepNumber(presentationTuning.movementLagScale, {
           range: [0, 0.3],
@@ -99,15 +104,9 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
         reference: fixedStepNumber(presentationTuning.speedReference, { range: [0.5, 20], step: 0.05 }),
       },
       turnLag: {
-        pitchScale: fixedStepNumber(presentationTuning.turnLagPitchScale, {
-          range: [0, 0.03],
-          step: 0.00002,
-        }),
-        smoothing: fixedStepNumber(presentationTuning.turnLagSmoothing, { range: [0, 60], step: 0.25 }),
-        yawScale: fixedStepNumber(presentationTuning.turnLagYawScale, {
-          range: [0, 0.03],
-          step: 0.00002,
-        }),
+        averageFrames: fixedStepNumber(presentationTuning.turnLagAverageFrames, { range: [1, 64], step: 1 }),
+        maxDegrees: fixedStepNumber(presentationTuning.turnLagMaxDegrees, { range: [0, 30], step: 0.25 }),
+        scale: fixedStepNumber(presentationTuning.turnLagScale, { range: [0, 1], step: 0.005 }),
       },
     },
     { reconfigure: true },
@@ -134,12 +133,13 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
       bobLateralScale: values.bob.lateralScale,
       bobVerticalScale: values.bob.verticalScale,
       landingDropScale: values.landing.dropScale,
+      movementLagDuration: values.movementLag.duration,
       movementLagMax: values.movementLag.max,
       movementLagScale: values.movementLag.scale,
       speedReference: values.speed.reference,
-      turnLagPitchScale: values.turnLag.pitchScale,
-      turnLagSmoothing: values.turnLag.smoothing,
-      turnLagYawScale: values.turnLag.yawScale,
+      turnLagAverageFrames: values.turnLag.averageFrames,
+      turnLagMaxDegrees: values.turnLag.maxDegrees,
+      turnLagScale: values.turnLag.scale,
     });
   };
 

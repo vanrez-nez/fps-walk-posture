@@ -10,7 +10,7 @@ import { BasicWeaponCycleController } from './weapon-cycle';
 import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
 
-const ENABLE_WEAPON_THEATRE_HELPERS = true;
+const ENABLE_WEAPON_THEATRE_HELPERS = false;
 const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
 const MODEL_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const MODEL_BASE_ROTATION = new THREE.Euler(0, -Math.PI / 2, 0, 'YXZ');
@@ -76,7 +76,6 @@ export class Game {
     baseScale: MODEL_BASE_SCALE,
   });
   private readonly weaponCycle = new BasicWeaponCycleController();
-  private readonly weaponLookDelta = new THREE.Vector2();
   private readonly weaponCycleOffset: WeaponCycleOffset = {
     position: new THREE.Vector3(),
     rotation: new THREE.Euler(0, 0, 0, 'YXZ'),
@@ -170,9 +169,10 @@ export class Game {
     this.lastFrameTime = now;
 
     const input = this.inputController.sampleFrame();
+    this.fpsCamera.applyLookInput(input);
     const playerFrame = this.playerPhysics.update(delta, input, this.terrain, this.fpsCamera.yaw);
     this.terrain.update(playerFrame.position);
-    const viewFrame = this.fpsCamera.update(delta, input, playerFrame);
+    const viewFrame = this.fpsCamera.updateView(delta, playerFrame);
     this.skybox.update(viewFrame.origin);
 
     if (input.weaponSelect.slot !== null) {
@@ -184,16 +184,16 @@ export class Game {
     }
 
     this.weaponCycle.update(delta);
-    this.weaponLookDelta.set(input.lookX, input.lookY);
     this.weapon.update(
       delta,
       {
         view: viewFrame,
         playerVelocity: playerFrame.velocity,
-        playerAcceleration: playerFrame.acceleration,
         bobPhase: playerFrame.bobPhase,
         bobSin: playerFrame.bobSin,
-        lookDelta: this.weaponLookDelta,
+        moveX: input.moveX,
+        moveZ: input.moveZ,
+        jumped: playerFrame.jumped,
         landingImpulse: playerFrame.landingImpulse,
         recoil: {
           active: false,
