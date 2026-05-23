@@ -7,6 +7,7 @@ import type { Weapon } from './weapon';
 const PROJECT_ID = 'FPS Walking';
 const SHEET_ID = 'Weapon Tuning';
 const OBJECT_KEY = 'AR-23 Liberator Viewmodel';
+const USE_THEATRE_PERSISTENT_STORAGE = false;
 
 type WeaponTheatreValues = {
   offset: {
@@ -20,6 +21,25 @@ type WeaponTheatreValues = {
     z: number;
   };
   scale: number;
+  bob: {
+    lateralScale: number;
+    verticalScale: number;
+  };
+  landing: {
+    dropScale: number;
+  };
+  movementLag: {
+    max: number;
+    scale: number;
+  };
+  speed: {
+    reference: number;
+  };
+  turnLag: {
+    pitchScale: number;
+    smoothing: number;
+    yawScale: number;
+  };
 };
 
 export type WeaponTheatreHelper = {
@@ -32,26 +52,63 @@ export type WeaponTheatreHelperOptions = {
 
 export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperOptions): Promise<WeaponTheatreHelper> {
   const studio = resolveStudio(studioImport);
-  studio.initialize();
+  studio.initialize({
+    usePersistentStorage: USE_THEATRE_PERSISTENT_STORAGE,
+  });
 
   const baseOffset = weapon.getBaseOffset();
   const baseRotation = weapon.getBaseRotation();
+  const presentationTuning = weapon.getPresentationTuning();
   const project = getProject(PROJECT_ID);
   const sheet = project.sheet(SHEET_ID);
   const viewmodel = sheet.object(
     OBJECT_KEY,
     {
       offset: {
-        x: types.number(baseOffset.x, { range: [-1, 1], nudgeMultiplier: 0.01 }),
-        y: types.number(baseOffset.y, { range: [-1, 1], nudgeMultiplier: 0.01 }),
-        z: types.number(baseOffset.z, { range: [-2, 0.25], nudgeMultiplier: 0.01 }),
+        x: fixedStepNumber(baseOffset.x, { range: [-1, 1], step: 0.002 }),
+        y: fixedStepNumber(baseOffset.y, { range: [-1, 1], step: 0.002 }),
+        z: fixedStepNumber(baseOffset.z, { range: [-2, 0.25], step: 0.002 }),
       },
       rotationDeg: {
-        x: types.number(THREE.MathUtils.radToDeg(baseRotation.x), { range: [-180, 180], nudgeMultiplier: 1 }),
-        y: types.number(THREE.MathUtils.radToDeg(baseRotation.y), { range: [-180, 180], nudgeMultiplier: 1 }),
-        z: types.number(THREE.MathUtils.radToDeg(baseRotation.z), { range: [-180, 180], nudgeMultiplier: 1 }),
+        x: fixedStepNumber(THREE.MathUtils.radToDeg(baseRotation.x), { range: [-180, 180], step: 0.25 }),
+        y: fixedStepNumber(THREE.MathUtils.radToDeg(baseRotation.y), { range: [-180, 180], step: 0.25 }),
+        z: fixedStepNumber(THREE.MathUtils.radToDeg(baseRotation.z), { range: [-180, 180], step: 0.25 }),
       },
-      scale: types.number(weapon.getBaseScale(), { range: [0.25, 2], nudgeMultiplier: 0.01 }),
+      scale: fixedStepNumber(weapon.getBaseScale(), { range: [0.25, 2], step: 0.005 }),
+      bob: {
+        lateralScale: fixedStepNumber(presentationTuning.bobLateralScale, {
+          range: [0, 0.1],
+          step: 0.00005,
+        }),
+        verticalScale: fixedStepNumber(presentationTuning.bobVerticalScale, {
+          range: [0, 0.15],
+          step: 0.00005,
+        }),
+      },
+      landing: {
+        dropScale: fixedStepNumber(presentationTuning.landingDropScale, { range: [0, 0.3], step: 0.0005 }),
+      },
+      movementLag: {
+        max: fixedStepNumber(presentationTuning.movementLagMax, { range: [0, 0.3], step: 0.0005 }),
+        scale: fixedStepNumber(presentationTuning.movementLagScale, {
+          range: [0, 0.3],
+          step: 0.0005,
+        }),
+      },
+      speed: {
+        reference: fixedStepNumber(presentationTuning.speedReference, { range: [0.5, 20], step: 0.05 }),
+      },
+      turnLag: {
+        pitchScale: fixedStepNumber(presentationTuning.turnLagPitchScale, {
+          range: [0, 0.03],
+          step: 0.00002,
+        }),
+        smoothing: fixedStepNumber(presentationTuning.turnLagSmoothing, { range: [0, 60], step: 0.25 }),
+        yawScale: fixedStepNumber(presentationTuning.turnLagYawScale, {
+          range: [0, 0.03],
+          step: 0.00002,
+        }),
+      },
     },
     { reconfigure: true },
   );
@@ -73,6 +130,17 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
     weapon.setBaseOffset(offset);
     weapon.setBaseRotation(rotation);
     weapon.setBaseScale(values.scale);
+    weapon.setPresentationTuning({
+      bobLateralScale: values.bob.lateralScale,
+      bobVerticalScale: values.bob.verticalScale,
+      landingDropScale: values.landing.dropScale,
+      movementLagMax: values.movementLag.max,
+      movementLagScale: values.movementLag.scale,
+      speedReference: values.speed.reference,
+      turnLagPitchScale: values.turnLag.pitchScale,
+      turnLagSmoothing: values.turnLag.smoothing,
+      turnLagYawScale: values.turnLag.yawScale,
+    });
   };
 
   await project.ready;
@@ -90,6 +158,26 @@ export async function createWeaponTheatreHelper({ weapon }: WeaponTheatreHelperO
       sheet.detachObject(OBJECT_KEY);
     },
   };
+}
+
+function fixedStepNumber(defaultValue: number, options: { range: [number, number]; step: number }) {
+  return types.number(defaultValue, {
+    range: options.range,
+    nudgeMultiplier: options.step,
+    nudgeFn: fixedStepNudge,
+  });
+}
+
+function fixedStepNudge({
+  config,
+  deltaX,
+  magnitude,
+}: {
+  config: { nudgeMultiplier?: number };
+  deltaX: number;
+  magnitude: number;
+}) {
+  return deltaX * magnitude * (config.nudgeMultiplier ?? 1);
 }
 
 function resolveStudio(importValue: unknown): IStudio {

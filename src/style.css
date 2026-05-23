@@ -49,3 +49,11 @@ canvas {
   display: block;
   cursor: none;
 }
+
+canvas:focus {
+  outline: none;
+}
+
+#theatrejs-studio-root {
+  cursor: auto;
+}

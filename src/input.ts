@@ -47,6 +47,7 @@ export class InputController {
   private weaponSlot: number | null = null;
 
   constructor(private readonly domElement: HTMLElement) {
+    this.domElement.tabIndex = 0;
     this.bindEvents();
   }
 
@@ -56,6 +57,7 @@ export class InputController {
     window.removeEventListener('blur', this.handleBlur);
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
+    document.removeEventListener('pointerdown', this.handleDocumentPointerDown, true);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.domElement.removeEventListener('mousedown', this.handleMouseDown);
@@ -97,6 +99,7 @@ export class InputController {
     window.addEventListener('blur', this.handleBlur);
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('mousemove', this.handleMouseMove);
+    document.addEventListener('pointerdown', this.handleDocumentPointerDown, true);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     this.domElement.addEventListener('contextmenu', this.handleContextMenu);
     this.domElement.addEventListener('mousedown', this.handleMouseDown);
@@ -104,6 +107,15 @@ export class InputController {
   }
 
   private handleKeyDown = (event: KeyboardEvent) => {
+    if (shouldIgnoreKeyboardEvent(event)) {
+      return;
+    }
+
+    if (event.code === 'Escape') {
+      this.releaseGameCapture();
+      return;
+    }
+
     if (shouldPreventKeyDefault(event.code)) {
       event.preventDefault();
     }
@@ -127,10 +139,16 @@ export class InputController {
   };
 
   private handleKeyUp = (event: KeyboardEvent) => {
+    if (shouldIgnoreKeyboardEvent(event)) {
+      return;
+    }
+
     this.keys.delete(event.code);
   };
 
   private handleMouseDown = (event: MouseEvent) => {
+    this.domElement.focus({ preventScroll: true });
+
     if (event.button === 0 || event.button === 2) {
       event.preventDefault();
     }
@@ -143,6 +161,14 @@ export class InputController {
 
     this.isDragging = true;
     void this.requestPointerLock();
+  };
+
+  private handleDocumentPointerDown = (event: PointerEvent) => {
+    if (event.composedPath().includes(this.domElement)) {
+      return;
+    }
+
+    this.releaseGameCapture();
   };
 
   private handleMouseUp = (event: MouseEvent) => {
@@ -178,9 +204,25 @@ export class InputController {
 
   private handlePointerLockChange = () => {
     this.isPointerLocked = document.pointerLockElement === this.domElement;
+
+    if (!this.isPointerLocked) {
+      this.releaseInputState();
+    }
   };
 
   private handleBlur = () => {
+    this.releaseGameCapture();
+  };
+
+  private releaseGameCapture() {
+    if (document.pointerLockElement === this.domElement) {
+      document.exitPointerLock();
+    }
+
+    this.releaseInputState();
+  }
+
+  private releaseInputState() {
     this.keys.clear();
     this.mouseButtons.clear();
     this.isDragging = false;
@@ -190,7 +232,7 @@ export class InputController {
     this.weaponNext = false;
     this.weaponPrevious = false;
     this.weaponSlot = null;
-  };
+  }
 
   private async requestPointerLock() {
     if (!this.domElement.requestPointerLock || this.isPointerLocked) {
@@ -203,6 +245,62 @@ export class InputController {
       // Embedded browser surfaces may reject pointer lock; drag-look still works.
     }
   }
+}
+
+function shouldIgnoreKeyboardEvent(event: KeyboardEvent) {
+  return isEditableEvent(event) || isTheatreStudioEvent(event);
+}
+
+function isEditableEvent(event: Event) {
+  if (eventTargetHasEditableElement(event.target) || eventPathHasEditableElement(event)) {
+    return true;
+  }
+
+  const activeElement = getDeepActiveElement();
+
+  return activeElement !== null && eventTargetHasEditableElement(activeElement);
+}
+
+function eventTargetHasEditableElement(target: EventTarget | null) {
+  return target instanceof Element && isEditableElement(target);
+}
+
+function eventPathHasEditableElement(event: Event) {
+  return event.composedPath().some((target) => target instanceof Element && isEditableElement(target));
+}
+
+function isEditableElement(element: Element) {
+  return (
+    element.closest('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]') !== null
+  );
+}
+
+function isTheatreStudioEvent(event: Event) {
+  if (eventPathHasTheatreStudioRoot(event)) {
+    return true;
+  }
+
+  const activeElement = getDeepActiveElement();
+
+  return activeElement !== null && isTheatreStudioElement(activeElement);
+}
+
+function eventPathHasTheatreStudioRoot(event: Event) {
+  return event.composedPath().some((target) => target instanceof Element && isTheatreStudioElement(target));
+}
+
+function isTheatreStudioElement(element: Element) {
+  return element.closest('#theatrejs-studio-root, #theatrejs-faux-shadow-root') !== null;
+}
+
+function getDeepActiveElement() {
+  let activeElement = document.activeElement;
+
+  while (activeElement?.shadowRoot?.activeElement) {
+    activeElement = activeElement.shadowRoot.activeElement;
+  }
+
+  return activeElement;
 }
 
 function shouldPreventKeyDefault(code: string) {

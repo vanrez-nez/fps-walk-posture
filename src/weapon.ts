@@ -3,18 +3,34 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ViewFrameState } from './fps-camera';
 import type { WeaponCycleOffset } from './weapon-cycle';
 
-const BOB_LATERAL_SCALE = 0.018;
-const BOB_VERTICAL_SCALE = 0.035;
 const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.112, -0.115, -0.257);
 const DEFAULT_BASE_ROTATION = new THREE.Euler(0, Math.PI, 0, 'YXZ');
 const DEFAULT_TARGET_SIZE = 0.48;
-const LANDING_DROP_SCALE = 0.08;
-const MOVEMENT_LAG_MAX = 0.08;
-const MOVEMENT_LAG_SCALE = 0.008;
-const SPEED_REFERENCE = 9;
-const TURN_LAG_PITCH_SCALE = 0.0012;
-const TURN_LAG_SMOOTHING = 18;
-const TURN_LAG_YAW_SCALE = 0.0017;
+const MIN_SPEED_REFERENCE = 0.01;
+
+const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
+  bobLateralScale: 0.03,
+  bobVerticalScale: 0.007,
+  landingDropScale: 0.08,
+  movementLagMax: 0.08,
+  movementLagScale: 0.005,
+  speedReference: 20,
+  turnLagPitchScale: 0.014,
+  turnLagSmoothing: 2.25,
+  turnLagYawScale: 0.0002,
+};
+
+export type WeaponPresentationTuning = {
+  bobLateralScale: number;
+  bobVerticalScale: number;
+  landingDropScale: number;
+  movementLagMax: number;
+  movementLagScale: number;
+  speedReference: number;
+  turnLagPitchScale: number;
+  turnLagSmoothing: number;
+  turnLagYawScale: number;
+};
 
 export type WeaponOptions = {
   targetSize?: number;
@@ -22,6 +38,7 @@ export type WeaponOptions = {
   baseOffset?: THREE.Vector3;
   baseRotation?: THREE.Euler;
   baseScale?: number;
+  presentationTuning?: Partial<WeaponPresentationTuning>;
 };
 
 export type WeaponPresentationFrame = {
@@ -57,12 +74,14 @@ export class Weapon {
   private readonly turnLagRotation = new THREE.Quaternion();
   private readonly url: string;
   private baseScale: number;
+  private presentationTuning: WeaponPresentationTuning;
 
   constructor(options: WeaponOptions) {
     this.object.name = 'weapon';
     this.baseOffset = options.baseOffset?.clone() ?? DEFAULT_BASE_OFFSET.clone();
     this.baseRotation = options.baseRotation?.clone() ?? DEFAULT_BASE_ROTATION.clone();
     this.baseScale = options.baseScale ?? 1;
+    this.presentationTuning = createPresentationTuning(options.presentationTuning);
     this.targetSize = options.targetSize ?? DEFAULT_TARGET_SIZE;
     this.url = options.url;
     this.modelRotation.setFromEuler(this.baseRotation);
@@ -101,6 +120,10 @@ export class Weapon {
     return this.baseScale;
   }
 
+  getPresentationTuning(): WeaponPresentationTuning {
+    return { ...this.presentationTuning };
+  }
+
   setBaseOffset(offset: THREE.Vector3) {
     this.baseOffset.copy(offset);
   }
@@ -113,6 +136,13 @@ export class Weapon {
   setBaseScale(scale: number) {
     this.baseScale = Math.max(scale, 0.01);
     this.object.scale.setScalar(this.baseScale);
+  }
+
+  setPresentationTuning(tuning: Partial<WeaponPresentationTuning>) {
+    this.presentationTuning = createPresentationTuning({
+      ...this.presentationTuning,
+      ...tuning,
+    });
   }
 
   update(delta: number, frame: WeaponPresentationFrame, cycleOffset: WeaponCycleOffset) {
@@ -157,34 +187,61 @@ export class Weapon {
   }
 
   private updateLocalOffset(frame: WeaponPresentationFrame) {
+    const tuning = this.presentationTuning;
     const horizontalSpeed = Math.hypot(frame.playerVelocity.x, frame.playerVelocity.z);
-    const speedFraction = THREE.MathUtils.clamp(horizontalSpeed / SPEED_REFERENCE, 0, 1);
+    const speedFraction = THREE.MathUtils.clamp(horizontalSpeed / tuning.speedReference, 0, 1);
     const accelRight = frame.playerAcceleration.dot(this.cameraRight);
     const accelForward = frame.playerAcceleration.dot(this.cameraForward);
-    const bobX = Math.sin(frame.bobPhase) * BOB_LATERAL_SCALE * speedFraction;
-    const bobY = frame.bobSin * BOB_VERTICAL_SCALE * speedFraction;
+    const bobX = Math.sin(frame.bobPhase) * tuning.bobLateralScale * speedFraction;
+    const bobY = frame.bobSin * tuning.bobVerticalScale * speedFraction;
 
     this.movementLag.set(
-      THREE.MathUtils.clamp(-accelRight * MOVEMENT_LAG_SCALE, -MOVEMENT_LAG_MAX, MOVEMENT_LAG_MAX),
+      THREE.MathUtils.clamp(-accelRight * tuning.movementLagScale, -tuning.movementLagMax, tuning.movementLagMax),
       0,
-      THREE.MathUtils.clamp(-accelForward * MOVEMENT_LAG_SCALE, -MOVEMENT_LAG_MAX, MOVEMENT_LAG_MAX),
+      THREE.MathUtils.clamp(-accelForward * tuning.movementLagScale, -tuning.movementLagMax, tuning.movementLagMax),
     );
 
     this.localOffset.copy(this.baseOffset);
     this.localOffset.x += bobX + this.movementLag.x;
-    this.localOffset.y += bobY + this.movementLag.y - frame.landingImpulse * LANDING_DROP_SCALE;
+    this.localOffset.y += bobY + this.movementLag.y - frame.landingImpulse * tuning.landingDropScale;
     this.localOffset.z += this.movementLag.z;
   }
 
   private updateTurnLag(delta: number, lookDelta: THREE.Vector2) {
-    this.smoothedLookDelta.lerp(lookDelta, Math.min(delta * TURN_LAG_SMOOTHING, 1));
+    const tuning = this.presentationTuning;
+
+    this.smoothedLookDelta.lerp(lookDelta, Math.min(delta * tuning.turnLagSmoothing, 1));
     this.turnLagRotation.setFromEuler(
       new THREE.Euler(
-        this.smoothedLookDelta.y * TURN_LAG_PITCH_SCALE,
-        -this.smoothedLookDelta.x * TURN_LAG_YAW_SCALE,
+        this.smoothedLookDelta.y * tuning.turnLagPitchScale,
+        -this.smoothedLookDelta.x * tuning.turnLagYawScale,
         0,
         'YXZ',
       ),
     );
   }
+}
+
+function createPresentationTuning(tuning: Partial<WeaponPresentationTuning> = {}): WeaponPresentationTuning {
+  const candidate = { ...DEFAULT_PRESENTATION_TUNING, ...tuning };
+
+  return {
+    bobLateralScale: nonNegativeOrDefault(candidate.bobLateralScale, DEFAULT_PRESENTATION_TUNING.bobLateralScale),
+    bobVerticalScale: nonNegativeOrDefault(candidate.bobVerticalScale, DEFAULT_PRESENTATION_TUNING.bobVerticalScale),
+    landingDropScale: nonNegativeOrDefault(candidate.landingDropScale, DEFAULT_PRESENTATION_TUNING.landingDropScale),
+    movementLagMax: nonNegativeOrDefault(candidate.movementLagMax, DEFAULT_PRESENTATION_TUNING.movementLagMax),
+    movementLagScale: nonNegativeOrDefault(candidate.movementLagScale, DEFAULT_PRESENTATION_TUNING.movementLagScale),
+    speedReference: Math.max(finiteOrDefault(candidate.speedReference, DEFAULT_PRESENTATION_TUNING.speedReference), MIN_SPEED_REFERENCE),
+    turnLagPitchScale: nonNegativeOrDefault(candidate.turnLagPitchScale, DEFAULT_PRESENTATION_TUNING.turnLagPitchScale),
+    turnLagSmoothing: nonNegativeOrDefault(candidate.turnLagSmoothing, DEFAULT_PRESENTATION_TUNING.turnLagSmoothing),
+    turnLagYawScale: nonNegativeOrDefault(candidate.turnLagYawScale, DEFAULT_PRESENTATION_TUNING.turnLagYawScale),
+  };
+}
+
+function finiteOrDefault(value: number, fallback: number) {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function nonNegativeOrDefault(value: number, fallback: number) {
+  return Math.max(finiteOrDefault(value, fallback), 0);
 }
