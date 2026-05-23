@@ -12,7 +12,7 @@ import type { WeaponCycleOffset } from './weapon-cycle';
 
 const ENABLE_WEAPON_THEATRE_HELPERS = true;
 const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
-const MODEL_BASE_OFFSET = new THREE.Vector3(0.112, -0.115, -0.257);
+const MODEL_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const MODEL_BASE_ROTATION = new THREE.Euler(0, -Math.PI / 2, 0, 'YXZ');
 const MODEL_BASE_SCALE = 1;
 const GLOBAL_LIGHT_COLOR = 0xf3f7ff;
@@ -38,6 +38,7 @@ const TERRAIN_NORMAL_STRENGTH = 2;
 const TERRAIN_ROUGHNESS = 0.7;
 const TERRAIN_TEXTURE_WORLD_SIZE = 20;
 const TERRAIN_TILE_SIZE = 100;
+const VIEWPORT_INFO_HIDE_DELAY_MS = 3000;
 
 export class Game {
   private readonly fpsCamera: FpsCamera;
@@ -84,6 +85,8 @@ export class Game {
 
   private frameId = 0;
   private lastFrameTime = performance.now();
+  private resizeInfoTimeout = 0;
+  private readonly viewportInfo = document.createElement('div');
   private weaponTheatreHelper: WeaponTheatreHelper | null = null;
 
   constructor(private readonly app: HTMLDivElement) {
@@ -99,6 +102,9 @@ export class Game {
     this.stats.showPanel(0);
     this.stats.dom.style.cursor = 'none';
     this.app.appendChild(this.stats.dom);
+
+    this.viewportInfo.className = 'viewport-info';
+    this.app.appendChild(this.viewportInfo);
 
     this.inputController = new InputController(this.renderer.domElement);
     this.fpsCamera = new FpsCamera();
@@ -122,6 +128,7 @@ export class Game {
 
   dispose() {
     cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.resizeInfoTimeout);
     window.removeEventListener('resize', this.handleResize);
     this.inputController.dispose();
     this.fpsCamera.dispose();
@@ -129,6 +136,7 @@ export class Game {
     this.skybox.dispose();
     this.terrain.dispose();
     this.stats.dom.remove();
+    this.viewportInfo.remove();
     this.renderer.dispose();
   }
 
@@ -201,7 +209,18 @@ export class Game {
   private handleResize = () => {
     this.fpsCamera.resize(window.innerWidth, window.innerHeight);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.showViewportInfo();
   };
+
+  private showViewportInfo() {
+    this.viewportInfo.textContent = `${window.innerWidth} x ${window.innerHeight} (DPR: ${formatDpr(window.devicePixelRatio)})`;
+    this.viewportInfo.classList.add('is-visible');
+
+    window.clearTimeout(this.resizeInfoTimeout);
+    this.resizeInfoTimeout = window.setTimeout(() => {
+      this.viewportInfo.classList.remove('is-visible');
+    }, VIEWPORT_INFO_HIDE_DELAY_MS);
+  }
 
   private async loadWeapon() {
     try {
@@ -220,4 +239,8 @@ export class Game {
     const { createWeaponTheatreHelper } = await import('./weapon-theatre-helpers');
     this.weaponTheatreHelper = await createWeaponTheatreHelper({ weapon: this.weapon });
   }
+}
+
+function formatDpr(dpr: number) {
+  return Number.isInteger(dpr) ? dpr.toFixed(0) : dpr.toFixed(2);
 }

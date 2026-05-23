@@ -3,21 +3,21 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ViewFrameState } from './fps-camera';
 import type { WeaponCycleOffset } from './weapon-cycle';
 
-const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.112, -0.115, -0.257);
+const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const DEFAULT_BASE_ROTATION = new THREE.Euler(0, Math.PI, 0, 'YXZ');
 const DEFAULT_TARGET_SIZE = 0.48;
 const MIN_SPEED_REFERENCE = 0.01;
 
 const DEFAULT_PRESENTATION_TUNING: WeaponPresentationTuning = {
-  bobLateralScale: 0.03,
-  bobVerticalScale: 0.007,
+  bobLateralScale: 0.035,
+  bobVerticalScale: 0.01,
   landingDropScale: 0.08,
-  movementLagMax: 0.08,
-  movementLagScale: 0.005,
+  movementLagMax: 0.025,
+  movementLagScale: 0.01,
   speedReference: 20,
-  turnLagPitchScale: 0.014,
-  turnLagSmoothing: 2.25,
-  turnLagYawScale: 0.0002,
+  turnLagPitchScale: 0.016,
+  turnLagSmoothing: 3.5,
+  turnLagYawScale: 0.003,
 };
 
 export type WeaponPresentationTuning = {
