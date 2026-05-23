@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WebGPURenderer } from 'three/webgpu';
 import Stats from 'three/examples/jsm/libs/stats.module.js';
 import { FpsCamera } from './fps-camera';
 import { InputController } from './input';
@@ -9,6 +10,7 @@ import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
 import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
+import type { PostEffectsOptions } from './post-effects';
 
 const ENABLE_WEAPON_THEATRE_HELPERS = false;
 const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
@@ -30,7 +32,7 @@ const SKYBOX_FALLBACK_COLOR = 0xaeb7bd;
 const SKYBOX_RADIUS = 2400;
 const SKYBOX_TEXTURE_URL = '/assets/textures/sky/snow_field_2_puresky_4k.jpg';
 const TERRAIN_COLOR_TINT = 0xffffff;
-const TERRAIN_GRID_SIZE = 5;
+const TERRAIN_GRID_SIZE = 121;
 const TERRAIN_MAP_URL = '/assets/textures/terrain/granite/diffuse.jpg';
 const TERRAIN_METALNESS = 0.25;
 const TERRAIN_NORMAL_MAP_URL = '/assets/textures/terrain/granite/normal.jpg';
@@ -39,6 +41,15 @@ const TERRAIN_ROUGHNESS = 0.7;
 const TERRAIN_TEXTURE_WORLD_SIZE = 20;
 const TERRAIN_TILE_SIZE = 100;
 const VIEWPORT_INFO_HIDE_DELAY_MS = 3000;
+const POST_EFFECTS_OPTIONS: PostEffectsOptions = {
+  turnBlur: {
+    deadzonePixels: 10,
+    enabled: true,
+    maxPixels: 8,
+    rampPower: 2.6,
+    strength: 5,
+  },
+};
 
 export class Game {
   private readonly fpsCamera: FpsCamera;
@@ -50,7 +61,7 @@ export class Game {
     PLAYER_LIGHT_DISTANCE,
     PLAYER_LIGHT_DECAY,
   );
-  private readonly renderer: THREE.WebGLRenderer;
+  private readonly renderer: WebGPURenderer;
   private readonly scene = new THREE.Scene();
   private readonly skybox = new Skybox({
     fallbackColor: SKYBOX_FALLBACK_COLOR,
@@ -83,7 +94,9 @@ export class Game {
   };
 
   private frameId = 0;
+  private isDisposed = false;
   private lastFrameTime = performance.now();
+  private postEffects: import('./post-effects').PostEffects | null = null;
   private resizeInfoTimeout = 0;
   private readonly viewportInfo = document.createElement('div');
   private weaponTheatreHelper: WeaponTheatreHelper | null = null;
@@ -91,7 +104,7 @@ export class Game {
   constructor(private readonly app: HTMLDivElement) {
     this.scene.background = new THREE.Color(0xaeb7bd);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new WebGPURenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -122,10 +135,11 @@ export class Game {
 
     void this.loadWeapon();
     void this.loadWeaponTheatreHelpers();
-    this.animate();
+    void this.startRenderer();
   }
 
   dispose() {
+    this.isDisposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.resizeInfoTimeout);
     window.removeEventListener('resize', this.handleResize);
@@ -134,9 +148,51 @@ export class Game {
     this.weaponTheatreHelper?.dispose();
     this.skybox.dispose();
     this.terrain.dispose();
+    this.postEffects?.dispose();
     this.stats.dom.remove();
     this.viewportInfo.remove();
     this.renderer.dispose();
+  }
+
+  private async startRenderer() {
+    try {
+      await this.renderer.init();
+    } catch (error) {
+      console.error('Failed to initialize renderer:', error);
+      return;
+    }
+
+    if (this.isDisposed) {
+      return;
+    }
+
+    await this.initializePostEffects();
+
+    if (this.isDisposed) {
+      return;
+    }
+
+    this.lastFrameTime = performance.now();
+    this.animate();
+  }
+
+  private async initializePostEffects() {
+    if (!hasEnabledPostEffects(POST_EFFECTS_OPTIONS)) {
+      return;
+    }
+
+    const { PostEffects } = await import('./post-effects');
+
+    if (this.isDisposed) {
+      return;
+    }
+
+    this.postEffects = new PostEffects(
+      this.renderer,
+      this.scene,
+      this.fpsCamera.camera,
+      POST_EFFECTS_OPTIONS,
+    );
   }
 
   private addLighting() {
@@ -203,7 +259,12 @@ export class Game {
       },
       this.weaponCycle.getPresentationOffset(this.weaponCycleOffset),
     );
-    this.renderer.render(this.scene, this.fpsCamera.camera);
+    if (this.postEffects?.hasEnabledEffects === true && this.postEffects.update({ camera: this.fpsCamera.camera, view: viewFrame })) {
+      this.postEffects.render();
+    } else {
+      this.renderer.render(this.scene, this.fpsCamera.camera);
+    }
+
     this.stats.end();
   };
 
@@ -244,4 +305,8 @@ export class Game {
 
 function formatDpr(dpr: number) {
   return Number.isInteger(dpr) ? dpr.toFixed(0) : dpr.toFixed(2);
+}
+
+function hasEnabledPostEffects(options: PostEffectsOptions) {
+  return options.turnBlur?.enabled === true;
 }

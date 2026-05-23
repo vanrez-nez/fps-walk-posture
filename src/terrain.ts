@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 const PLANE_HEIGHT = 0;
 const DEFAULT_COLOR_TINT = 0xffffff;
-const DEFAULT_GRID_SIZE = 5;
+const DEFAULT_GRID_SIZE = 121;
 const DEFAULT_MAP_URL = '/assets/textures/terrain/granite/diffuse.jpg';
 const DEFAULT_METALNESS = 0.25;
 const DEFAULT_NORMAL_MAP_URL = '/assets/textures/terrain/granite/normal.jpg';
@@ -10,6 +10,7 @@ const DEFAULT_NORMAL_STRENGTH = 2;
 const DEFAULT_ROUGHNESS = 0.7;
 const DEFAULT_TEXTURE_WORLD_SIZE = 20;
 const DEFAULT_TILE_SIZE = 100;
+const TEXTURE_ANISOTROPY = 8;
 
 export type TerrainOptions = {
   colorTint?: THREE.ColorRepresentation;
@@ -38,22 +39,16 @@ export type TerrainMovementTrace = {
   position: THREE.Vector3;
 };
 
-type TerrainTile = {
-  localX: number;
-  localZ: number;
-  mesh: THREE.Mesh;
-};
-
 export class Terrain {
   readonly object = new THREE.Group();
 
   private readonly geometry: THREE.PlaneGeometry;
-  private readonly gridRadius: number;
   private readonly mapTexture: THREE.Texture;
   private readonly material: THREE.MeshStandardMaterial;
+  private readonly mesh: THREE.Mesh;
   private readonly normalTexture: THREE.Texture;
   private readonly tileSize: number;
-  private readonly tiles: TerrainTile[] = [];
+  private readonly visualSize: number;
 
   private lastCenterTileX: number | null = null;
   private lastCenterTileZ: number | null = null;
@@ -65,16 +60,16 @@ export class Terrain {
     this.validateOptions(gridSize, options.tileSize ?? DEFAULT_TILE_SIZE, textureWorldSize);
 
     this.tileSize = options.tileSize ?? DEFAULT_TILE_SIZE;
-    this.gridRadius = Math.floor(gridSize * 0.5);
-    this.geometry = new THREE.PlaneGeometry(this.tileSize, this.tileSize, 1, 1);
+    this.visualSize = this.tileSize * gridSize;
+    this.geometry = new THREE.PlaneGeometry(this.visualSize, this.visualSize, 1, 1);
     this.mapTexture = createRepeatingTexture(
       options.mapUrl ?? DEFAULT_MAP_URL,
-      this.tileSize / textureWorldSize,
+      this.visualSize / textureWorldSize,
       true,
     );
     this.normalTexture = createRepeatingTexture(
       options.normalMapUrl ?? DEFAULT_NORMAL_MAP_URL,
-      this.tileSize / textureWorldSize,
+      this.visualSize / textureWorldSize,
       false,
     );
     this.material = new THREE.MeshStandardMaterial({
@@ -90,7 +85,11 @@ export class Terrain {
     });
 
     this.object.name = 'terrain';
-    this.createTiles();
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh.name = 'terrain-plane';
+    this.mesh.rotation.x = -Math.PI / 2;
+    this.mesh.receiveShadow = true;
+    this.object.add(this.mesh);
     this.update(new THREE.Vector3());
   }
 
@@ -112,13 +111,11 @@ export class Terrain {
     this.lastCenterTileX = centerTileX;
     this.lastCenterTileZ = centerTileZ;
 
-    for (const tile of this.tiles) {
-      tile.mesh.position.set(
-        (centerTileX + tile.localX) * this.tileSize,
-        PLANE_HEIGHT,
-        (centerTileZ + tile.localZ) * this.tileSize,
-      );
-    }
+    this.mesh.position.set(
+      centerTileX * this.tileSize,
+      PLANE_HEIGHT,
+      centerTileZ * this.tileSize,
+    );
   }
 
   getGroundHit(position: THREE.Vector3, maxDistance: number, target = createGroundHit()): TerrainGroundHit {
@@ -138,18 +135,6 @@ export class Terrain {
       blocked: false,
       position: end.clone(),
     };
-  }
-
-  private createTiles() {
-    for (let localZ = -this.gridRadius; localZ <= this.gridRadius; localZ += 1) {
-      for (let localX = -this.gridRadius; localX <= this.gridRadius; localX += 1) {
-        const mesh = new THREE.Mesh(this.geometry, this.material);
-        mesh.rotation.x = -Math.PI / 2;
-        mesh.receiveShadow = true;
-        this.object.add(mesh);
-        this.tiles.push({ localX, localZ, mesh });
-      }
-    }
   }
 
   private validateOptions(gridSize: number, tileSize: number, textureWorldSize: number) {
@@ -181,6 +166,7 @@ function createGroundHit(): TerrainGroundHit {
 
 function createRepeatingTexture(url: string, repeat: number, useSrgb: boolean) {
   const texture = new THREE.TextureLoader().load(url);
+  texture.anisotropy = TEXTURE_ANISOTROPY;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(repeat, repeat);
