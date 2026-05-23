@@ -79,6 +79,45 @@ canvas:focus {
   outline: none;
 }
 
+.scroll-snap-input {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  width: 100vw;
+  height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  cursor: none;
+  opacity: 0;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scroll-snap-stop: always;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.scroll-snap-input::-webkit-scrollbar {
+  display: none;
+}
+
+.scroll-snap-input:focus {
+  outline: none;
+}
+
+.scroll-snap-input__track {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.scroll-snap-input__item {
+  flex: 0 0 var(--scroll-snap-input-item-size);
+  height: var(--scroll-snap-input-item-size);
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
 .viewport-info {
   position: fixed;
   right: 12px;

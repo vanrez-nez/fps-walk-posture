@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 
-const MAX_SLOT = 8;
 const MIN_SLOT = 0;
 
 export type WeaponCyclePhase = 'idle' | 'lowering' | 'holstered' | 'raising' | 'reloading';
@@ -22,30 +21,44 @@ export interface WeaponCycleController {
   requestSelect(slot: number): void;
   requestNext(): void;
   requestPrevious(): void;
+  requestStep(steps: number): void;
   update(delta: number): void;
   getPresentationOffset(target?: WeaponCycleOffset): WeaponCycleOffset;
 }
 
 export class BasicWeaponCycleController implements WeaponCycleController {
+  private readonly maxSlot: number;
   private currentSlot = 0;
   private idealSlot = 0;
   private phase: WeaponCyclePhase = 'idle';
   private phaseTime = 0;
 
+  constructor(slotCount = 1) {
+    this.maxSlot = Math.max(Math.trunc(slotCount) - 1, MIN_SLOT);
+  }
+
   requestSelect(slot: number) {
-    this.idealSlot = clampSlot(slot);
+    this.idealSlot = this.clampSlot(slot);
   }
 
   requestNext() {
-    this.idealSlot = this.idealSlot === MAX_SLOT ? MIN_SLOT : this.idealSlot + 1;
+    this.requestStep(1);
   }
 
   requestPrevious() {
-    this.idealSlot = this.idealSlot === MIN_SLOT ? MAX_SLOT : this.idealSlot - 1;
+    this.requestStep(-1);
+  }
+
+  requestStep(steps: number) {
+    const slotCount = this.maxSlot + 1;
+    const nextSlot = this.idealSlot + Math.trunc(steps);
+
+    this.idealSlot = ((nextSlot % slotCount) + slotCount) % slotCount;
   }
 
   update(delta: number) {
     this.phaseTime += delta;
+    this.currentSlot = this.idealSlot;
     // Future flow: idle -> lowering -> holstered -> raising -> idle.
     // Reload can be modeled as its own interruptible phase later.
   }
@@ -66,10 +79,10 @@ export class BasicWeaponCycleController implements WeaponCycleController {
       phaseTime: this.phaseTime,
     };
   }
-}
 
-function clampSlot(slot: number) {
-  return THREE.MathUtils.clamp(Math.trunc(slot), MIN_SLOT, MAX_SLOT);
+  private clampSlot(slot: number) {
+    return THREE.MathUtils.clamp(Math.trunc(slot), MIN_SLOT, this.maxSlot);
+  }
 }
 
 function createWeaponCycleOffset(): WeaponCycleOffset {

@@ -1,3 +1,5 @@
+import type { ScrollSnapInput } from './scroll-snap-input';
+
 const MOVEMENT_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 const SPRINT_KEYS = new Set(['ShiftLeft', 'ShiftRight']);
 const CROUCH_KEYS = new Set(['ControlLeft', 'ControlRight', 'KeyC']);
@@ -17,6 +19,7 @@ export type WeaponSelectIntent = {
   next: boolean;
   previous: boolean;
   slot: number | null;
+  steps: number;
 };
 
 export type InputSnapshot = {
@@ -46,7 +49,10 @@ export class InputController {
   private weaponPrevious = false;
   private weaponSlot: number | null = null;
 
-  constructor(private readonly domElement: HTMLElement) {
+  constructor(
+    private readonly domElement: HTMLElement,
+    private readonly scrollSnapInput?: ScrollSnapInput,
+  ) {
     this.domElement.tabIndex = 0;
     this.bindEvents();
   }
@@ -61,10 +67,10 @@ export class InputController {
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.domElement.removeEventListener('mousedown', this.handleMouseDown);
-    this.domElement.removeEventListener('wheel', this.handleWheel);
   }
 
   sampleFrame(): InputSnapshot {
+    const scrollSteps = this.scrollSnapInput?.consumeSteps() ?? 0;
     const snapshot = {
       moveX: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
       moveZ: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),
@@ -77,9 +83,10 @@ export class InputController {
       attackHeld: this.mouseButtons.has(0),
       blockHeld: this.mouseButtons.has(2),
       weaponSelect: {
-        next: this.weaponNext,
-        previous: this.weaponPrevious,
+        next: this.weaponNext || scrollSteps > 0,
+        previous: this.weaponPrevious || scrollSteps < 0,
         slot: this.weaponSlot,
+        steps: scrollSteps,
       },
     };
 
@@ -103,7 +110,6 @@ export class InputController {
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     this.domElement.addEventListener('contextmenu', this.handleContextMenu);
     this.domElement.addEventListener('mousedown', this.handleMouseDown);
-    this.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
   }
 
   private handleKeyDown = (event: KeyboardEvent) => {
@@ -188,16 +194,6 @@ export class InputController {
     this.lookY += event.movementY;
   };
 
-  private handleWheel = (event: WheelEvent) => {
-    event.preventDefault();
-
-    if (event.deltaY > 0) {
-      this.weaponNext = true;
-    } else if (event.deltaY < 0) {
-      this.weaponPrevious = true;
-    }
-  };
-
   private handleContextMenu = (event: MouseEvent) => {
     event.preventDefault();
   };
@@ -232,6 +228,7 @@ export class InputController {
     this.weaponNext = false;
     this.weaponPrevious = false;
     this.weaponSlot = null;
+    this.scrollSnapInput?.consumeSteps();
   }
 
   private async requestPointerLock() {

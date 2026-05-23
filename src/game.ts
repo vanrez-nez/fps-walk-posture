@@ -5,28 +5,21 @@ import { FpsCamera } from './fps-camera';
 import { InputController } from './input';
 import { PlayerPhysics } from './player-physics';
 import { Skybox } from './skybox';
+import { ScrollSnapInput } from './scroll-snap-input';
 import { Terrain } from './terrain';
 import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
 import { WeaponLighting } from './weapon-lighting';
 import { DEFAULT_RENDER_LAYER, WEAPON_RENDER_LAYER } from './render-layers';
+import { WEAPON_DEFINITIONS } from './weapons';
 import type { LightingTheatreHelper } from './point-light-theatre-helpers';
 import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
-import type { WeaponLightConfig } from './weapon-lighting';
 import type { PostEffectsOptions } from './post-effects';
 import type { ViewFrameState } from './fps-camera';
 
-const ENABLE_LIGHTING_THEATRE_HELPER = true;
-const ENABLE_WEAPON_THEATRE_HELPERS = true;
-const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
-const MODEL_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
-const MODEL_BASE_ROTATION = new THREE.Euler(0, -Math.PI / 2, 0, 'YXZ');
-const MODEL_BASE_SCALE = 1;
-const MODEL_MATCAP_COLOR = 0xdfe8f5;
-const MODEL_MATCAP_ENABLED = true;
-const MODEL_MATCAP_INTENSITY = 0.28;
-const MODEL_MATCAP_URL = '/assets/textures/matcap/metallic.png';
+const ENABLE_LIGHTING_THEATRE_HELPER = false;
+const ENABLE_WEAPON_THEATRE_HELPERS = false;
 const GLOBAL_LIGHT_COLOR = 0xf3f7ff;
 const GLOBAL_LIGHT_GROUND_COLOR = 0x4c5047;
 const GLOBAL_LIGHT_INTENSITY = 0.05;
@@ -64,33 +57,6 @@ const POST_EFFECTS_OPTIONS: PostEffectsOptions = {
     strength: 1,
   },
 };
-const WEAPON_LIGHT_CONFIGS: WeaponLightConfig[] = [
-  {
-    name: 'weapon-key-light',
-    color: 0xffeacb,
-    decay: 5.3,
-    distance: 2.25,
-    intensity: 5.3,
-    position: new THREE.Vector3(-0.35, -0.098, -1.55),
-  },
-  {
-    name: 'weapon-fill-light',
-    color: 0xd7e3ff,
-    decay: 1.5,
-    distance: 0.25,
-    intensity: 1.12,
-    position: new THREE.Vector3(-0, 0.145, -0.16),
-  },
-  {
-    name: 'weapon-rim-light',
-    color: 0xcddde2,
-    decay: 1.24,
-    distance: 1.11,
-    intensity: 0.2,
-    position: new THREE.Vector3(-0.22, -0.05, -1.05),
-  },
-];
-
 export class Game {
   private readonly fpsCamera: FpsCamera;
   private readonly inputController: InputController;
@@ -109,6 +75,7 @@ export class Game {
   private readonly playerLightRig = new THREE.Object3D();
   private readonly renderer: WebGPURenderer;
   private readonly scene = new THREE.Scene();
+  private readonly scrollSnapInput: ScrollSnapInput;
   private readonly skybox = new Skybox({
     fallbackColor: SKYBOX_FALLBACK_COLOR,
     radius: SKYBOX_RADIUS,
@@ -127,22 +94,13 @@ export class Game {
     textureWorldSize: TERRAIN_TEXTURE_WORLD_SIZE,
     tileSize: TERRAIN_TILE_SIZE,
   });
-  private readonly weapon = new Weapon({
-    url: MODEL_URL,
-    baseOffset: MODEL_BASE_OFFSET,
-    baseRotation: MODEL_BASE_ROTATION,
-    baseScale: MODEL_BASE_SCALE,
-    matcap: {
-      color: MODEL_MATCAP_COLOR,
-      enabled: MODEL_MATCAP_ENABLED,
-      intensity: MODEL_MATCAP_INTENSITY,
-      textureUrl: MODEL_MATCAP_URL,
-    },
+  private readonly weapons = WEAPON_DEFINITIONS.map((definition) => new Weapon({
+    ...definition.viewModel,
     renderLayer: WEAPON_RENDER_LAYER,
-  });
-  private readonly weaponLighting = new WeaponLighting(WEAPON_LIGHT_CONFIGS);
+  }));
+  private readonly weaponLighting = new WeaponLighting(WEAPON_DEFINITIONS[0].lights);
   private readonly weaponScene = new THREE.Scene();
-  private readonly weaponCycle = new BasicWeaponCycleController();
+  private readonly weaponCycle = new BasicWeaponCycleController(WEAPON_DEFINITIONS.length);
   private readonly weaponCycleOffset: WeaponCycleOffset = {
     position: new THREE.Vector3(),
     rotation: new THREE.Euler(0, 0, 0, 'YXZ'),
@@ -150,6 +108,7 @@ export class Game {
   };
 
   private frameId = 0;
+  private activeWeaponSlot = -1;
   private isDisposed = false;
   private lastFrameTime = performance.now();
   private lightingTheatreHelper: LightingTheatreHelper | null = null;
@@ -176,7 +135,8 @@ export class Game {
     this.viewportInfo.className = 'viewport-info';
     this.app.appendChild(this.viewportInfo);
 
-    this.inputController = new InputController(this.renderer.domElement);
+    this.scrollSnapInput = new ScrollSnapInput({ host: this.app });
+    this.inputController = new InputController(this.scrollSnapInput.element, this.scrollSnapInput);
     this.fpsCamera = new FpsCamera();
     this.fpsCamera.camera.layers.set(DEFAULT_RENDER_LAYER);
     this.playerLight.position.copy(PLAYER_LIGHT_OFFSET);
@@ -188,11 +148,14 @@ export class Game {
     this.scene.add(this.fpsCamera.object);
     this.scene.add(this.skybox.object);
     this.scene.add(this.terrain.object);
-    this.weaponScene.add(this.weapon.object);
+    for (const weapon of this.weapons) {
+      this.weaponScene.add(weapon.object);
+    }
+    this.setActiveWeaponSlot(0);
 
     window.addEventListener('resize', this.handleResize);
 
-    void this.loadWeapon();
+    void this.loadWeapons();
     void this.loadLightingTheatreHelper();
     void this.loadWeaponTheatreHelpers();
     void this.startRenderer();
@@ -204,12 +167,15 @@ export class Game {
     window.clearTimeout(this.resizeInfoTimeout);
     window.removeEventListener('resize', this.handleResize);
     this.inputController.dispose();
+    this.scrollSnapInput.dispose();
     this.fpsCamera.dispose();
     this.lightingTheatreHelper?.dispose();
     this.weaponTheatreHelper?.dispose();
     this.skybox.dispose();
     this.terrain.dispose();
-    this.weapon.dispose();
+    for (const weapon of this.weapons) {
+      weapon.dispose();
+    }
     this.weaponLighting.dispose();
     this.postEffects?.dispose();
     this.stats.dom.remove();
@@ -295,6 +261,8 @@ export class Game {
 
     if (input.weaponSelect.slot !== null) {
       this.weaponCycle.requestSelect(input.weaponSelect.slot - 1);
+    } else if (input.weaponSelect.steps !== 0) {
+      this.weaponCycle.requestStep(input.weaponSelect.steps);
     } else if (input.weaponSelect.next) {
       this.weaponCycle.requestNext();
     } else if (input.weaponSelect.previous) {
@@ -302,7 +270,13 @@ export class Game {
     }
 
     this.weaponCycle.update(delta);
-    this.weapon.update(
+    const cycleState = this.weaponCycle.getState();
+
+    if (cycleState.currentSlot !== this.activeWeaponSlot) {
+      this.setActiveWeaponSlot(cycleState.currentSlot);
+    }
+
+    this.activeWeapon.update(
       delta,
       {
         view: viewFrame,
@@ -360,13 +334,36 @@ export class Game {
     }, VIEWPORT_INFO_HIDE_DELAY_MS);
   }
 
-  private async loadWeapon() {
+  private async loadWeapons() {
     try {
-      await this.weapon.load();
+      await Promise.all(this.weapons.map((weapon) => weapon.load()));
       this.app.dataset.modelLoaded = 'true';
     } catch (error) {
       console.error('Failed to load weapon model:', error);
     }
+  }
+
+  private get activeWeapon() {
+    return this.weapons[Math.max(this.activeWeaponSlot, 0)];
+  }
+
+  private setActiveWeaponSlot(slot: number) {
+    const nextSlot = THREE.MathUtils.clamp(Math.trunc(slot), 0, this.weapons.length - 1);
+
+    if (nextSlot === this.activeWeaponSlot) {
+      return;
+    }
+
+    this.activeWeaponSlot = nextSlot;
+
+    for (let index = 0; index < this.weapons.length; index += 1) {
+      this.weapons[index].object.visible = index === this.activeWeaponSlot;
+    }
+
+    const definition = WEAPON_DEFINITIONS[this.activeWeaponSlot];
+    this.weaponLighting.setLights(definition.lights);
+    this.app.dataset.weaponId = definition.id;
+    this.app.dataset.weaponName = definition.name;
   }
 
   private async loadLightingTheatreHelper() {
@@ -394,7 +391,7 @@ export class Game {
     }
 
     const { createWeaponTheatreHelper } = await import('./weapon-theatre-helpers');
-    this.weaponTheatreHelper = await createWeaponTheatreHelper({ weapon: this.weapon });
+    this.weaponTheatreHelper = await createWeaponTheatreHelper({ weapon: this.activeWeapon });
   }
 }
 
