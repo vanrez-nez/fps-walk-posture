@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { color, float, matcapUV, max, texture, vec3 } from 'three/tsl';
+import { setLayerRecursive } from './render-layers';
 import type { ViewFrameState } from './fps-camera';
 import type { WeaponCycleOffset } from './weapon-cycle';
 
@@ -85,6 +86,7 @@ export type WeaponOptions = {
   baseScale?: number;
   matcap?: Partial<WeaponMatcapOptions>;
   presentationTuning?: Partial<WeaponPresentationTuning>;
+  renderLayer?: number;
 };
 
 export type WeaponMatcapOptions = {
@@ -149,6 +151,7 @@ export class Weapon {
   private nextMovementLagEvent = 0;
   private presentationTuning: WeaponPresentationTuning;
   private presentationTime = 0;
+  private renderLayer: number | null;
   private idleBreathWeight = 0;
   private previousMoveX = 0;
   private previousMoveZ = 0;
@@ -164,10 +167,12 @@ export class Weapon {
     this.baseScale = options.baseScale ?? 1;
     this.matcapOptions = createMatcapOptions(options.matcap);
     this.presentationTuning = createPresentationTuning(options.presentationTuning);
+    this.renderLayer = options.renderLayer ?? null;
     this.targetSize = options.targetSize ?? DEFAULT_TARGET_SIZE;
     this.url = options.url;
     this.modelRotation.setFromEuler(this.baseRotation);
     this.object.scale.setScalar(this.baseScale);
+    this.applyRenderLayer(this.object);
   }
 
   async load() {
@@ -190,6 +195,7 @@ export class Weapon {
     this.normalizeViewModel(model);
     this.object.clear();
     this.object.add(model);
+    this.applyRenderLayer(model);
   }
 
   dispose() {
@@ -310,6 +316,14 @@ export class Weapon {
 
     model.scale.multiplyScalar(scale);
     model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+  }
+
+  private applyRenderLayer(object: THREE.Object3D) {
+    if (this.renderLayer === null) {
+      return;
+    }
+
+    setLayerRecursive(object, this.renderLayer);
   }
 
   private applyMatcapMaterials() {

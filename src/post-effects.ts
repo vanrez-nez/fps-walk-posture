@@ -4,6 +4,7 @@ import type { Node, WebGPURenderer } from 'three/webgpu';
 import {
   Fn,
   Loop,
+  blendColor,
   convertToTexture,
   float,
   int,
@@ -46,6 +47,8 @@ export type TurnBlurOptions = {
 
 export type PostEffectsOptions = {
   turnBlur?: Partial<TurnBlurOptions>;
+  weaponLayer?: number;
+  worldLayer?: number;
 };
 
 export type PostEffectsFrame = {
@@ -57,23 +60,34 @@ export type PostEffectsFrame = {
 export class PostEffects {
   private readonly blurPixels = new THREE.Vector2();
   private readonly blurPixelsNode = uniform(this.blurPixels);
+  private readonly compositeNode: Node<'vec4'>;
   private readonly renderSize = new THREE.Vector2();
   private readonly turnBlur: TurnBlurOptions;
   private readonly viewForward = new THREE.Vector3();
+  private readonly weaponLayers = new THREE.Layers();
+  private readonly weaponPass: ReturnType<typeof pass>;
+  private readonly worldLayers = new THREE.Layers();
+  private readonly worldPass: ReturnType<typeof pass>;
 
   private active = false;
+  private blurNode: Node<'vec4'> | null = null;
   private currentBlurPixels = 0;
   private pipeline: RenderPipeline | null = null;
   private previousYaw: number | null = null;
-  private scenePass: ReturnType<typeof pass> | null = null;
 
   constructor(
     private readonly renderer: WebGPURenderer,
-    private readonly scene: THREE.Scene,
-    private readonly camera: THREE.PerspectiveCamera,
+    worldScene: THREE.Scene,
+    weaponScene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
     options: PostEffectsOptions = {},
   ) {
     this.turnBlur = createTurnBlurOptions(options.turnBlur);
+    this.worldLayers.set(options.worldLayer ?? 0);
+    this.weaponLayers.set(options.weaponLayer ?? 1);
+    this.worldPass = pass(worldScene, camera).setLayers(this.worldLayers);
+    this.weaponPass = pass(weaponScene, camera).setLayers(this.weaponLayers);
+    this.compositeNode = compositeViewPasses(this.worldPass.getTextureNode(), this.weaponPass.getTextureNode());
   }
 
   get hasEnabledEffects() {
@@ -123,14 +137,33 @@ export class PostEffects {
 
   private ensurePipeline() {
     if (this.pipeline !== null) {
+      this.updatePipelineOutputNode(this.pipeline);
       return this.pipeline;
     }
 
-    this.scenePass = pass(this.scene, this.camera);
     this.pipeline = new RenderPipeline(this.renderer);
-    this.pipeline.outputNode = directionalTurnBlur(this.scenePass.getTextureNode(), this.blurPixelsNode);
+    this.updatePipelineOutputNode(this.pipeline);
 
     return this.pipeline;
+  }
+
+  private updatePipelineOutputNode(pipeline: RenderPipeline) {
+    const outputNode = this.active ? this.getBlurNode() : this.compositeNode;
+
+    if (pipeline.outputNode === outputNode) {
+      return;
+    }
+
+    pipeline.outputNode = outputNode;
+    pipeline.needsUpdate = true;
+  }
+
+  private getBlurNode() {
+    if (this.blurNode === null) {
+      this.blurNode = directionalTurnBlur(this.compositeNode, this.blurPixelsNode);
+    }
+
+    return this.blurNode;
   }
 
   private updateTurnBlur({ camera, delta, view }: PostEffectsFrame) {
@@ -180,6 +213,16 @@ export class PostEffects {
     return Math.atan2(-this.viewForward.x, -this.viewForward.z);
   }
 }
+
+const compositeViewPasses = Fn<[Node<'vec4'>, Node<'vec4'>], Node<'vec4'>>(([worldNode, weaponNode]) => {
+  const sampleUv = uv();
+  const worldTexture = convertToTexture(worldNode);
+  const weaponTexture = convertToTexture(weaponNode);
+  const worldColor = worldTexture.sample(sampleUv);
+  const weaponColor = weaponTexture.sample(sampleUv);
+
+  return blendColor(worldColor, weaponColor);
+});
 
 const directionalTurnBlur = Fn<[Node<'vec4'>, Node<'vec2'>], Node<'vec4'>>(([inputNode, blurPixels]) => {
   const textureNode = convertToTexture(inputNode);

@@ -1,32 +1,91 @@
 import * as THREE from 'three';
 import { getProject, types } from '@theatre/core';
 import studioImport from '@theatre/studio';
+import type { ISheet, ISheetObject, UnknownShorthandCompoundProps } from '@theatre/core';
 import type { IStudio } from '@theatre/studio';
 
 const PROJECT_ID = 'FPS Walking';
 const SHEET_ID = 'Lighting Tuning';
-const OBJECT_KEY = 'Camera Point Light';
+const CHARACTER_OBJECT_KEY = 'Character Camera Light';
+const HEMISPHERE_OBJECT_KEY = 'Environment Hemisphere Light';
+const SUN_OBJECT_KEY = 'Environment Sun Light';
 const USE_THEATRE_PERSISTENT_STORAGE = false;
 
-type PointLightTheatreValues = {
+type RgbaValues = {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+};
+
+type LightTheatreValues = {
+  enabled: boolean;
   position: {
     x: number;
     y: number;
     z: number;
   };
+  color: RgbaValues;
+  intensity: number;
+  distance: number;
+  decay: number;
 };
 
-export type PointLightTheatreHelper = {
+type DirectionalLightTheatreValues = {
+  enabled: boolean;
+  position: {
+    x: number;
+    y: number;
+    z: number;
+  };
+  color: RgbaValues;
+  intensity: number;
+};
+
+type HemisphereLightTheatreValues = {
+  enabled: boolean;
+  skyColor: RgbaValues;
+  groundColor: RgbaValues;
+  intensity: number;
+};
+
+type LightControlRanges = {
+  distance: [number, number];
+  distanceStep: number;
+  intensity: [number, number];
+  position: [number, number];
+};
+
+type LightRegistration = {
+  objectKey: string;
+  theatreObject: ISheetObject<UnknownShorthandCompoundProps>;
+  applyValues(values: unknown): void;
+  unsubscribe?: () => void;
+};
+
+export type LightingTheatreHelper = {
   dispose(): void;
+};
+
+export type PointLightTheatreHelper = LightingTheatreHelper;
+
+export type LightingTheatreHelperOptions = {
+  characterLight: THREE.PointLight;
+  directionalLight?: THREE.DirectionalLight;
+  hemisphereLight?: THREE.HemisphereLight;
+  weaponLights: readonly THREE.PointLight[];
 };
 
 export type PointLightTheatreHelperOptions = {
   light: THREE.PointLight;
 };
 
-export async function createPointLightTheatreHelper({
-  light,
-}: PointLightTheatreHelperOptions): Promise<PointLightTheatreHelper> {
+export async function createLightingTheatreHelper({
+  characterLight,
+  directionalLight,
+  hemisphereLight,
+  weaponLights,
+}: LightingTheatreHelperOptions): Promise<LightingTheatreHelper> {
   const studio = resolveStudio(studioImport);
   studio.initialize({
     usePersistentStorage: USE_THEATRE_PERSISTENT_STORAGE,
@@ -34,40 +93,208 @@ export async function createPointLightTheatreHelper({
 
   const project = getProject(PROJECT_ID);
   const sheet = project.sheet(SHEET_ID);
-  const pointLight = sheet.object(
-    OBJECT_KEY,
-    {
-      position: {
-        x: fixedStepNumber(light.position.x, { range: [-2, 2], step: 0.002 }),
-        y: fixedStepNumber(light.position.y, { range: [-2, 2], step: 0.002 }),
-        z: fixedStepNumber(light.position.z, { range: [-2, 2], step: 0.002 }),
-      },
-    },
-    { reconfigure: true },
-  );
+  const registrations = [
+    ...(hemisphereLight !== undefined ? [registerHemisphereLight(sheet, HEMISPHERE_OBJECT_KEY, hemisphereLight)] : []),
+    ...(directionalLight !== undefined ? [registerDirectionalLight(sheet, SUN_OBJECT_KEY, directionalLight)] : []),
+    registerPointLight(sheet, CHARACTER_OBJECT_KEY, characterLight, {
+      distance: [0, 150],
+      distanceStep: 0.1,
+      intensity: [0, 12],
+      position: [-5, 5],
+    }),
+    ...weaponLights.map((light, index) =>
+      registerPointLight(sheet, weaponLightObjectKey(light, index), light, {
+        distance: [0, 8],
+        distanceStep: 0.01,
+        intensity: [0, 8],
+        position: [-5, 5],
+      }),
+    ),
+  ];
 
   let disposed = false;
-  let unsubscribe: (() => void) | undefined;
-
-  const applyValues = (values: PointLightTheatreValues) => {
-    light.position.set(values.position.x, values.position.y, values.position.z);
-  };
 
   await project.ready;
 
   if (!disposed) {
-    applyValues(pointLight.value);
-    unsubscribe = pointLight.onValuesChange(applyValues);
-    studio.setSelection([pointLight]);
+    for (const registration of registrations) {
+      registration.applyValues(registration.theatreObject.value);
+      registration.unsubscribe = registration.theatreObject.onValuesChange((values) => {
+        registration.applyValues(values);
+      });
+    }
+
+    studio.setSelection(registrations.map((registration) => registration.theatreObject));
   }
 
   return {
     dispose() {
       disposed = true;
-      unsubscribe?.();
-      sheet.detachObject(OBJECT_KEY);
+      for (const registration of registrations) {
+        registration.unsubscribe?.();
+        sheet.detachObject(registration.objectKey);
+      }
     },
   };
+}
+
+export async function createPointLightTheatreHelper({
+  light,
+}: PointLightTheatreHelperOptions): Promise<PointLightTheatreHelper> {
+  return createLightingTheatreHelper({
+    characterLight: light,
+    weaponLights: [],
+  });
+}
+
+function registerPointLight(
+  sheet: ISheet,
+  objectKey: string,
+  light: THREE.PointLight,
+  ranges: LightControlRanges,
+): LightRegistration {
+  const theatreObject = sheet.object(
+    objectKey,
+    {
+      enabled: types.boolean(light.visible),
+      position: {
+        x: fixedStepNumber(light.position.x, { range: ranges.position, step: 0.002 }),
+        y: fixedStepNumber(light.position.y, { range: ranges.position, step: 0.002 }),
+        z: fixedStepNumber(light.position.z, { range: ranges.position, step: 0.002 }),
+      },
+      color: types.rgba(colorToRgba(light.color)),
+      intensity: fixedStepNumber(light.intensity, { range: ranges.intensity, step: 0.01 }),
+      distance: fixedStepNumber(light.distance, {
+        range: ranges.distance,
+        step: ranges.distanceStep,
+      }),
+      decay: fixedStepNumber(light.decay, { range: [0, 4], step: 0.01 }),
+    },
+    { reconfigure: true },
+  );
+
+  return {
+    objectKey,
+    applyValues: (values: unknown) => {
+      applyPointLightValues(light, values as LightTheatreValues);
+    },
+    theatreObject: theatreObject as unknown as ISheetObject<UnknownShorthandCompoundProps>,
+  };
+}
+
+function registerDirectionalLight(
+  sheet: ISheet,
+  objectKey: string,
+  light: THREE.DirectionalLight,
+): LightRegistration {
+  const theatreObject = sheet.object(
+    objectKey,
+    {
+      enabled: types.boolean(light.visible),
+      position: {
+        x: fixedStepNumber(light.position.x, { range: [-20, 20], step: 0.01 }),
+        y: fixedStepNumber(light.position.y, { range: [-20, 20], step: 0.01 }),
+        z: fixedStepNumber(light.position.z, { range: [-20, 20], step: 0.01 }),
+      },
+      color: types.rgba(colorToRgba(light.color)),
+      intensity: fixedStepNumber(light.intensity, { range: [0, 8], step: 0.01 }),
+    },
+    { reconfigure: true },
+  );
+
+  return {
+    objectKey,
+    applyValues: (values: unknown) => {
+      applyDirectionalLightValues(light, values as DirectionalLightTheatreValues);
+    },
+    theatreObject: theatreObject as unknown as ISheetObject<UnknownShorthandCompoundProps>,
+  };
+}
+
+function registerHemisphereLight(
+  sheet: ISheet,
+  objectKey: string,
+  light: THREE.HemisphereLight,
+): LightRegistration {
+  const theatreObject = sheet.object(
+    objectKey,
+    {
+      enabled: types.boolean(light.visible),
+      skyColor: types.rgba(colorToRgba(light.color)),
+      groundColor: types.rgba(colorToRgba(light.groundColor)),
+      intensity: fixedStepNumber(light.intensity, { range: [0, 8], step: 0.01 }),
+    },
+    { reconfigure: true },
+  );
+
+  return {
+    objectKey,
+    applyValues: (values: unknown) => {
+      applyHemisphereLightValues(light, values as HemisphereLightTheatreValues);
+    },
+    theatreObject: theatreObject as unknown as ISheetObject<UnknownShorthandCompoundProps>,
+  };
+}
+
+function applyPointLightValues(light: THREE.PointLight, values: LightTheatreValues) {
+  light.visible = values.enabled;
+  light.position.set(values.position.x, values.position.y, values.position.z);
+  setLightColor(light.color, values.color);
+  light.intensity = values.intensity;
+  light.distance = values.distance;
+  light.decay = values.decay;
+}
+
+function applyDirectionalLightValues(light: THREE.DirectionalLight, values: DirectionalLightTheatreValues) {
+  light.visible = values.enabled;
+  light.position.set(values.position.x, values.position.y, values.position.z);
+  setLightColor(light.color, values.color);
+  light.intensity = values.intensity;
+}
+
+function applyHemisphereLightValues(light: THREE.HemisphereLight, values: HemisphereLightTheatreValues) {
+  light.visible = values.enabled;
+  setLightColor(light.color, values.skyColor);
+  setLightColor(light.groundColor, values.groundColor);
+  light.intensity = values.intensity;
+}
+
+function setLightColor(color: THREE.Color, values: RgbaValues) {
+  color.setRGB(
+    clampColorChannel(values.r),
+    clampColorChannel(values.g),
+    clampColorChannel(values.b),
+    THREE.SRGBColorSpace,
+  );
+}
+
+function colorToRgba(color: THREE.Color): RgbaValues {
+  const srgbColor = color.clone().convertLinearToSRGB();
+
+  return {
+    r: srgbColor.r,
+    g: srgbColor.g,
+    b: srgbColor.b,
+    a: 1,
+  };
+}
+
+function clampColorChannel(value: number) {
+  return THREE.MathUtils.clamp(value, 0, 1);
+}
+
+function weaponLightObjectKey(light: THREE.PointLight, index: number) {
+  const name = light.name.trim();
+
+  if (!name) {
+    return `Weapon Light ${index + 1}`;
+  }
+
+  return titleCase(name.replace(/[-_]+/g, ' '));
+}
+
+function titleCase(value: string) {
+  return value.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
 function fixedStepNumber(defaultValue: number, options: { range: [number, number]; step: number }) {
