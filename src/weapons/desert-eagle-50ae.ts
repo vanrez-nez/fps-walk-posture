@@ -3,6 +3,7 @@ import type { WeaponDefinition } from './types';
 
 const MATCAP_URL = '/assets/textures/matcap/metallic.png';
 const MODEL_URL = '/assets/models/desert_eagle_50ae/scene.gltf';
+const FIRE_FLARE_TEXTURE_URL = '/assets/textures/vfx/fire-flare.png';
 
 export const DESERT_EAGLE_50AE: WeaponDefinition = {
   id: 'desert-eagle-50ae',
@@ -71,6 +72,56 @@ export const DESERT_EAGLE_50AE: WeaponDefinition = {
     {
       durationFrames: 3,
       lightName: 'desert-eagle-key-light',
+    },
+  ],
+  playerLightFireFlash: {
+    color: 0xffa45c,
+    decay: 0.85,
+    distance: 22,
+    durationFrames: 3,
+    intensity: 9,
+    intensityVariance: 2,
+  },
+  recoil: {
+    cameraRotation: {
+      pitchDegrees: 0.85,
+      rollVarianceDegrees: 0.08,
+      yawVarianceDegrees: 0.28,
+    },
+    maxCameraRotationDegrees: {
+      pitch: 5,
+      roll: 0.8,
+      yaw: 1.8,
+    },
+    maxWeaponPosition: new THREE.Vector3(0.155, 0.16, 0.36),
+    maxWeaponRotationDegrees: {
+      pitch: 129,
+      roll: 65,
+      yaw: 14,
+    },
+    returnSeconds: 0.16,
+    weaponPosition: {
+      offset: new THREE.Vector3(0, -0.008, 0.055),
+      variance: new THREE.Vector3(0.003, 0.002, 0.008),
+    },
+    weaponRotation: {
+      pitchDegrees: 18.4,
+      rollVarianceDegrees: 0.6,
+      yawVarianceDegrees: 0.35,
+    },
+  },
+  firePlanes: [
+    {
+      durationFrames: 3,
+      name: 'desert-eagle-fire-flare',
+      opacity: 0.95,
+      opacityVariance: 0.12,
+      position: new THREE.Vector3(-0.25, -0.08, -0.95),
+      rotation: new THREE.Euler(0, 0, THREE.MathUtils.degToRad(-8), 'YXZ'),
+      rotationZVariance: THREE.MathUtils.degToRad(18),
+      size: new THREE.Vector2(0.24, 0.24),
+      scaleVariance: 0.04,
+      textureUrl: FIRE_FLARE_TEXTURE_URL,
     },
   ],
 };

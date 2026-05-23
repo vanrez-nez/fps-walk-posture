@@ -1,6 +1,17 @@
+import type * as THREE from 'three';
 import type { WeaponOptions } from '../weapon';
-import type { WeaponLightConfig, WeaponLightFlashConfig } from '../weapon-lighting';
+import type { WeaponFirePlaneConfig, WeaponLightConfig, WeaponLightFlashConfig } from '../weapon-lighting';
 import type { WeaponMechanicsConfig } from '../weapon-mechanics';
+import type { WeaponRecoilConfig } from '../weapon-recoil';
+
+export type PlayerLightFireFlashConfig = {
+  color: THREE.ColorRepresentation;
+  decay: number;
+  distance: number;
+  durationFrames: number;
+  intensity: number;
+  intensityVariance?: number;
+};
 
 export type WeaponDefinition = {
   id: string;
@@ -9,4 +20,7 @@ export type WeaponDefinition = {
   viewModel: Omit<WeaponOptions, 'renderLayer'>;
   lights: WeaponLightConfig[];
   fireLightFlash?: WeaponLightFlashConfig[];
+  firePlanes?: WeaponFirePlaneConfig[];
+  playerLightFireFlash?: PlayerLightFireFlashConfig;
+  recoil?: WeaponRecoilConfig;
 };

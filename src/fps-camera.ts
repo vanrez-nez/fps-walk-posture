@@ -85,6 +85,12 @@ export class FpsCamera {
     }
   }
 
+  setRecoilAngles(angles: THREE.Euler) {
+    this.recoilDuration = 0;
+    this.recoilElapsed = 0;
+    this.recoilAngles.copy(angles);
+  }
+
   getViewFrame(target = createViewFrameState()): ViewFrameState {
     target.origin.copy(this.viewFrame.origin);
     target.quaternion.copy(this.viewFrame.quaternion);

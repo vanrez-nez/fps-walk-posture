@@ -3,6 +3,7 @@ import type { WeaponDefinition } from './types';
 
 const MATCAP_URL = '/assets/textures/matcap/metallic.png';
 const MODEL_URL = '/assets/models/ar23_liberator_helldivers_2/scene.gltf';
+const FIRE_FLARE_TEXTURE_URL = '/assets/textures/vfx/fire-flare.png';
 
 export const AR23_LIBERATOR: WeaponDefinition = {
   id: 'ar23-liberator',
@@ -75,6 +76,56 @@ export const AR23_LIBERATOR: WeaponDefinition = {
     {
       durationFrames: 2,
       lightName: 'weapon-key-light',
+    },
+  ],
+  playerLightFireFlash: {
+    color: 0xFCDFC4,
+    decay: 1.15,
+    distance: 35,
+    durationFrames: 2,
+    intensity: 25,
+    intensityVariance: 1.5,
+  },
+  recoil: {
+    cameraRotation: {
+      pitchDegrees: 0.22,
+      rollVarianceDegrees: 0.025,
+      yawVarianceDegrees: 0.08,
+    },
+    maxCameraRotationDegrees: {
+      pitch: 1.4,
+      roll: 0.25,
+      yaw: 0.45,
+    },
+    maxWeaponPosition: new THREE.Vector3(0.03, 0.025, 0.045),
+    maxWeaponRotationDegrees: {
+      pitch: 4,
+      roll: 3,
+      yaw: 2,
+    },
+    returnSeconds: 0.385,
+    weaponPosition: {
+      offset: new THREE.Vector3(0, -0.002, 0.005),
+      variance: new THREE.Vector3(0.002, 0.001, 0.001),
+    },
+    weaponRotation: {
+      pitchDegrees: 1.65,
+      rollVarianceDegrees: 0.35,
+      yawVarianceDegrees: 0.58,
+    },
+  },
+  firePlanes: [
+    {
+      durationFrames: 2,
+      name: 'weapon-fire-flare',
+      opacity: 1,
+      opacityVariance: 0.12,
+      position: new THREE.Vector3(-0.23, 0.045, 0.01),
+      rotation: new THREE.Euler(0, THREE.MathUtils.degToRad(90), 0, 'YXZ'),
+      rotationZVariance: THREE.MathUtils.degToRad(4),
+      size: new THREE.Vector2(0.15, 0.15),
+      scaleVariance: 0.015,
+      textureUrl: FIRE_FLARE_TEXTURE_URL,
     },
   ],
 };

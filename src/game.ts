@@ -12,12 +12,14 @@ import { Weapon } from './weapon';
 import { BasicWeaponCycleController } from './weapon-cycle';
 import { WeaponMechanicsController } from './weapon-mechanics';
 import { WeaponLighting } from './weapon-lighting';
+import { WeaponRecoilController } from './weapon-recoil';
 import { DEFAULT_RENDER_LAYER, WEAPON_RENDER_LAYER } from './render-layers';
 import { WEAPON_DEFINITIONS } from './weapons';
 import type { LightingTheatreHelper } from './point-light-theatre-helpers';
 import type { WeaponTheatreHelper } from './weapon-theatre-helpers';
 import type { WeaponCycleOffset } from './weapon-cycle';
 import type { WeaponMechanicEvent } from './weapon-mechanics';
+import type { PlayerLightFireFlashConfig } from './weapons';
 import type { PostEffectsOptions } from './post-effects';
 import type { ViewFrameState } from './fps-camera';
 
@@ -62,6 +64,18 @@ const POST_EFFECTS_OPTIONS: PostEffectsOptions = {
     strength: 1,
   },
 };
+
+type PlayerLightFlashState = {
+  flashColor: THREE.Color;
+  flashDecay: number;
+  flashDistance: number;
+  remainingFrames: number;
+  restoreColor: THREE.Color;
+  restoreDecay: number;
+  restoreDistance: number;
+  restoreIntensity: number;
+};
+
 export class Game {
   private readonly fpsCamera: FpsCamera;
   private readonly inputController: InputController;
@@ -104,8 +118,12 @@ export class Game {
     ...definition.viewModel,
     renderLayer: WEAPON_RENDER_LAYER,
   }));
-  private readonly weaponLighting = new WeaponLighting(WEAPON_DEFINITIONS[0].lights);
+  private readonly weaponLighting = new WeaponLighting(
+    WEAPON_DEFINITIONS[0].lights,
+    WEAPON_DEFINITIONS[0].firePlanes,
+  );
   private readonly weaponMechanics = WEAPON_DEFINITIONS.map((definition) => new WeaponMechanicsController(definition.mechanics));
+  private readonly weaponRecoil = new WeaponRecoilController(WEAPON_DEFINITIONS[0].recoil);
   private readonly weaponScene = new THREE.Scene();
   private readonly weaponCycle = new BasicWeaponCycleController(WEAPON_DEFINITIONS.length);
   private readonly weaponCycleOffset: WeaponCycleOffset = {
@@ -119,6 +137,7 @@ export class Game {
   private isDisposed = false;
   private lastFrameTime = performance.now();
   private lightingTheatreHelper: LightingTheatreHelper | null = null;
+  private playerLightFlash: PlayerLightFlashState | null = null;
   private postEffects: import('./post-effects').PostEffects | null = null;
   private crosshairFeedbackTimeout = 0;
   private resizeInfoTimeout = 0;
@@ -257,7 +276,7 @@ export class Game {
     this.playerLightRig.name = 'player-light-rig';
     this.playerLightRig.add(this.playerLight);
     this.scene.add(this.playerLightRig);
-    this.weaponScene.add(this.weaponLighting.object);
+    this.weaponScene.add(this.weaponLighting.lightObject);
   }
 
   private animate = () => {
@@ -272,9 +291,6 @@ export class Game {
     this.fpsCamera.applyLookInput(input);
     const playerFrame = this.playerPhysics.update(delta, input, this.terrain, this.fpsCamera.yaw);
     this.terrain.update(playerFrame.position);
-    const viewFrame = this.fpsCamera.updateView(delta, playerFrame);
-    this.skybox.update(viewFrame.origin);
-    this.updateLightRigs(viewFrame);
 
     if (input.weaponSelect.slot !== null) {
       this.weaponCycle.requestSelect(input.weaponSelect.slot - 1);
@@ -294,6 +310,11 @@ export class Game {
     }
 
     this.handleWeaponMechanicEvents(this.activeWeaponMechanics.update(delta, input.attackHeld));
+    const recoilFrame = this.weaponRecoil.update(delta);
+    this.fpsCamera.setRecoilAngles(recoilFrame.cameraRotation);
+    const viewFrame = this.fpsCamera.updateView(delta, playerFrame);
+    this.skybox.update(viewFrame.origin);
+    this.updateLightRigs(viewFrame);
 
     this.soundManager.updateFootsteps(playerFrame, {
       bobFrequencyScale: this.activeWeapon.getBobFrequencyScale(),
@@ -312,15 +333,13 @@ export class Game {
         moveZ: input.moveZ,
         jumped: playerFrame.jumped,
         landingImpulse: playerFrame.landingImpulse,
-        recoil: {
-          active: false,
-          progress: 0,
-        },
+        recoil: recoilFrame,
       },
       this.weaponCycle.getPresentationOffset(this.weaponCycleOffset),
     );
     this.renderFrame(delta, viewFrame);
     this.weaponLighting.updateFrame();
+    this.updatePlayerLightFlashFrame();
 
     this.stats.end();
   };
@@ -328,8 +347,9 @@ export class Game {
   private updateLightRigs(viewFrame: ViewFrameState) {
     this.playerLightRig.position.copy(viewFrame.origin);
     this.playerLightRig.quaternion.copy(viewFrame.quaternion);
-    this.weaponLighting.object.position.copy(viewFrame.origin);
-    this.weaponLighting.object.quaternion.copy(viewFrame.quaternion);
+    this.weaponLighting.lightObject.position.copy(viewFrame.origin);
+    this.weaponLighting.lightObject.quaternion.copy(viewFrame.quaternion);
+    this.weaponLighting.lightObject.scale.setScalar(1);
   }
 
   private renderFrame(delta: number, viewFrame: ViewFrameState) {
@@ -361,6 +381,7 @@ export class Game {
   private async loadWeapons() {
     try {
       await Promise.all(this.weapons.map((weapon) => weapon.load()));
+      this.attachWeaponEffectsToActiveWeapon();
       this.app.dataset.modelLoaded = 'true';
     } catch (error) {
       console.error('Failed to load weapon model:', error);
@@ -406,9 +427,21 @@ export class Game {
 
     const definition = this.activeWeaponDefinition;
     this.weaponLighting.setLights(definition.lights);
+    this.weaponLighting.setFirePlanes(definition.firePlanes ?? []);
+    this.weaponRecoil.setConfig(definition.recoil);
+    this.weaponRecoil.reset();
+    this.fpsCamera.setRecoilAngles(this.weaponRecoil.update(0).cameraRotation);
+    this.attachWeaponEffectsToActiveWeapon();
     this.app.dataset.weaponId = definition.id;
     this.app.dataset.weaponName = definition.name;
     this.updateWeaponMechanicsDataset();
+  }
+
+  private attachWeaponEffectsToActiveWeapon() {
+    this.weaponLighting.object.position.set(0, 0, 0);
+    this.weaponLighting.object.quaternion.identity();
+    this.weaponLighting.object.scale.setScalar(1);
+    this.activeWeapon.object.add(this.weaponLighting.object);
   }
 
   private handleWeaponMechanicEvents(events: WeaponMechanicEvent[]) {
@@ -423,6 +456,8 @@ export class Game {
 
       if (event.type === 'weapon:round-fired') {
         this.weaponLighting.flash(this.activeWeaponDefinition.fireLightFlash ?? []);
+        this.weaponRecoil.fire();
+        this.flashPlayerLightOnFire(this.activeWeaponDefinition.playerLightFireFlash);
       }
     }
 
@@ -454,6 +489,59 @@ export class Game {
     this.handleWeaponMechanicEvents(this.activeWeaponMechanics.update(0, false));
   };
 
+  private flashPlayerLightOnFire(config: PlayerLightFireFlashConfig | undefined) {
+    if (config === undefined) {
+      return;
+    }
+
+    const restoreColor = this.playerLightFlash?.restoreColor.clone() ?? this.playerLight.color.clone();
+    const restoreDecay = this.playerLightFlash?.restoreDecay ?? this.playerLight.decay;
+    const restoreDistance = this.playerLightFlash?.restoreDistance ?? this.playerLight.distance;
+    const restoreIntensity = this.playerLightFlash?.restoreIntensity ?? this.playerLight.intensity;
+    const flashColor = new THREE.Color(config.color);
+    const flashDecay = Math.max(0, config.decay);
+    const flashDistance = Math.max(0, config.distance);
+
+    this.playerLight.color.copy(flashColor);
+    this.playerLight.decay = flashDecay;
+    this.playerLight.distance = flashDistance;
+    this.playerLight.intensity = Math.max(
+      0,
+      config.intensity + randomCentered(config.intensityVariance ?? 0),
+    );
+    this.playerLightFlash = {
+      flashColor,
+      flashDecay,
+      flashDistance,
+      remainingFrames: Math.max(1, Math.ceil(config.durationFrames)),
+      restoreColor,
+      restoreDecay,
+      restoreDistance,
+      restoreIntensity,
+    };
+  }
+
+  private updatePlayerLightFlashFrame() {
+    if (this.playerLightFlash === null) {
+      return;
+    }
+
+    this.playerLight.color.copy(this.playerLightFlash.flashColor);
+    this.playerLight.decay = this.playerLightFlash.flashDecay;
+    this.playerLight.distance = this.playerLightFlash.flashDistance;
+    this.playerLightFlash.remainingFrames -= 1;
+
+    if (this.playerLightFlash.remainingFrames > 0) {
+      return;
+    }
+
+    this.playerLight.color.copy(this.playerLightFlash.restoreColor);
+    this.playerLight.decay = this.playerLightFlash.restoreDecay;
+    this.playerLight.distance = this.playerLightFlash.restoreDistance;
+    this.playerLight.intensity = this.playerLightFlash.restoreIntensity;
+    this.playerLightFlash = null;
+  }
+
   private flashCrosshair(state: 'mechanic' | 'trigger') {
     window.clearTimeout(this.crosshairFeedbackTimeout);
     this.app.dataset.crosshairFeedback = state;
@@ -479,6 +567,7 @@ export class Game {
       characterLight: this.playerLight,
       directionalLight: this.sunLight,
       hemisphereLight: this.environmentLight,
+      weaponFirePlanes: this.weaponLighting.getFirePlaneMeshes(),
       weaponLights: this.weaponLighting.getLights(),
     });
   }
@@ -495,4 +584,8 @@ export class Game {
 
 function formatDpr(dpr: number) {
   return Number.isInteger(dpr) ? dpr.toFixed(0) : dpr.toFixed(2);
+}
+
+function randomCentered(maxOffset: number) {
+  return (Math.random() * 2 - 1) * Math.max(maxOffset, 0);
 }

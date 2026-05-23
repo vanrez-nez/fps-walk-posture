@@ -49,6 +49,29 @@ type HemisphereLightTheatreValues = {
   intensity: number;
 };
 
+type WeaponFirePlaneTheatreValues = {
+  debugVisible: boolean;
+  depthTest: boolean;
+  depthWrite: boolean;
+  position: {
+    x: number;
+    y: number;
+    z: number;
+  };
+  rotation: {
+    x: number;
+    y: number;
+    z: number;
+  };
+  size: {
+    x: number;
+    y: number;
+  };
+  color: RgbaValues;
+  opacity: number;
+  renderOrder: number;
+};
+
 type LightControlRanges = {
   distance: [number, number];
   distanceStep: number;
@@ -73,6 +96,7 @@ export type LightingTheatreHelperOptions = {
   characterLight: THREE.PointLight;
   directionalLight?: THREE.DirectionalLight;
   hemisphereLight?: THREE.HemisphereLight;
+  weaponFirePlanes: readonly THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[];
   weaponLights: readonly THREE.PointLight[];
 };
 
@@ -84,6 +108,7 @@ export async function createLightingTheatreHelper({
   characterLight,
   directionalLight,
   hemisphereLight,
+  weaponFirePlanes,
   weaponLights,
 }: LightingTheatreHelperOptions): Promise<LightingTheatreHelper> {
   const studio = resolveStudio(studioImport);
@@ -110,6 +135,7 @@ export async function createLightingTheatreHelper({
         position: [-5, 5],
       }),
     ),
+    ...weaponFirePlanes.map((plane, index) => registerWeaponFirePlane(sheet, weaponFirePlaneObjectKey(plane, index), plane)),
   ];
 
   let disposed = false;
@@ -143,6 +169,7 @@ export async function createPointLightTheatreHelper({
 }: PointLightTheatreHelperOptions): Promise<PointLightTheatreHelper> {
   return createLightingTheatreHelper({
     characterLight: light,
+    weaponFirePlanes: [],
     weaponLights: [],
   });
 }
@@ -236,6 +263,47 @@ function registerHemisphereLight(
   };
 }
 
+function registerWeaponFirePlane(
+  sheet: ISheet,
+  objectKey: string,
+  plane: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>,
+): LightRegistration {
+  const theatreObject = sheet.object(
+    objectKey,
+    {
+      debugVisible: types.boolean(plane.visible),
+      depthTest: types.boolean(plane.material.depthTest),
+      depthWrite: types.boolean(plane.material.depthWrite),
+      position: {
+        x: fixedStepNumber(plane.position.x, { range: [-5, 5], step: 0.002 }),
+        y: fixedStepNumber(plane.position.y, { range: [-5, 5], step: 0.002 }),
+        z: fixedStepNumber(plane.position.z, { range: [-5, 5], step: 0.002 }),
+      },
+      rotation: {
+        x: fixedStepNumber(THREE.MathUtils.radToDeg(plane.rotation.x), { range: [-180, 180], step: 0.05 }),
+        y: fixedStepNumber(THREE.MathUtils.radToDeg(plane.rotation.y), { range: [-180, 180], step: 0.05 }),
+        z: fixedStepNumber(THREE.MathUtils.radToDeg(plane.rotation.z), { range: [-180, 180], step: 0.05 }),
+      },
+      size: {
+        x: fixedStepNumber(plane.scale.x, { range: [0, 2], step: 0.002 }),
+        y: fixedStepNumber(plane.scale.y, { range: [0, 2], step: 0.002 }),
+      },
+      color: types.rgba(colorToRgba(plane.material.color)),
+      opacity: fixedStepNumber(plane.material.opacity, { range: [0, 1], step: 0.01 }),
+      renderOrder: fixedStepNumber(plane.renderOrder, { range: [-100, 1000], step: 1 }),
+    },
+    { reconfigure: true },
+  );
+
+  return {
+    objectKey,
+    applyValues: (values: unknown) => {
+      applyWeaponFirePlaneValues(plane, values as WeaponFirePlaneTheatreValues);
+    },
+    theatreObject: theatreObject as unknown as ISheetObject<UnknownShorthandCompoundProps>,
+  };
+}
+
 function applyPointLightValues(light: THREE.PointLight, values: LightTheatreValues) {
   light.visible = values.enabled;
   light.position.set(values.position.x, values.position.y, values.position.z);
@@ -257,6 +325,27 @@ function applyHemisphereLightValues(light: THREE.HemisphereLight, values: Hemisp
   setLightColor(light.color, values.skyColor);
   setLightColor(light.groundColor, values.groundColor);
   light.intensity = values.intensity;
+}
+
+function applyWeaponFirePlaneValues(
+  plane: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>,
+  values: WeaponFirePlaneTheatreValues,
+) {
+  plane.visible = values.debugVisible;
+  plane.material.depthTest = values.depthTest;
+  plane.material.depthWrite = values.depthWrite;
+  plane.material.needsUpdate = true;
+  plane.position.set(values.position.x, values.position.y, values.position.z);
+  plane.rotation.set(
+    THREE.MathUtils.degToRad(values.rotation.x),
+    THREE.MathUtils.degToRad(values.rotation.y),
+    THREE.MathUtils.degToRad(values.rotation.z),
+    'YXZ',
+  );
+  plane.scale.set(Math.max(values.size.x, 0), Math.max(values.size.y, 0), 1);
+  setLightColor(plane.material.color, values.color);
+  plane.material.opacity = THREE.MathUtils.clamp(values.opacity, 0, 1);
+  plane.renderOrder = Math.trunc(values.renderOrder);
 }
 
 function setLightColor(color: THREE.Color, values: RgbaValues) {
@@ -288,6 +377,16 @@ function weaponLightObjectKey(light: THREE.PointLight, index: number) {
 
   if (!name) {
     return `Weapon Light ${index + 1}`;
+  }
+
+  return titleCase(name.replace(/[-_]+/g, ' '));
+}
+
+function weaponFirePlaneObjectKey(plane: THREE.Mesh, index: number) {
+  const name = plane.name.trim();
+
+  if (!name) {
+    return `Weapon Fire Plane ${index + 1}`;
   }
 
   return titleCase(name.replace(/[-_]+/g, ' '));

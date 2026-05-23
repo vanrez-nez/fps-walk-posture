@@ -5,6 +5,7 @@ import { color, float, matcapUV, max, texture, vec3 } from 'three/tsl';
 import { setLayerRecursive } from './render-layers';
 import type { ViewFrameState } from './fps-camera';
 import type { WeaponCycleOffset } from './weapon-cycle';
+import type { WeaponRecoilFrame } from './weapon-recoil';
 
 const DEFAULT_BASE_OFFSET = new THREE.Vector3(0.08, -0.12, -0.13);
 const DEFAULT_BASE_ROTATION = new THREE.Euler(0, Math.PI, 0, 'YXZ');
@@ -111,10 +112,7 @@ export type WeaponPresentationFrame = {
   moveZ: number;
   jumped: boolean;
   landingImpulse: number;
-  recoil: {
-    active: boolean;
-    progress: number;
-  };
+  recoil: WeaponRecoilFrame;
 };
 
 export class Weapon {
@@ -135,6 +133,7 @@ export class Weapon {
   private readonly modelRotation = new THREE.Quaternion();
   private readonly movementLag = new THREE.Vector3();
   private readonly movementLagEvents = createMovementLagEvents();
+  private readonly recoilRotation = new THREE.Quaternion();
   private readonly matcapMaterials: THREE.Material[] = [];
   private readonly textureLoader = new THREE.TextureLoader();
   private readonly weaponMeshes: THREE.Mesh[] = [];
@@ -295,6 +294,7 @@ export class Weapon {
     this.updateCameraAxes(frame.view.quaternion);
     this.updateLocalOffset(delta, frame);
     this.updateTurnLag(delta, frame.view);
+    this.recoilRotation.setFromEuler(frame.recoil.weaponRotation);
 
     this.object.position.copy(frame.view.origin);
     this.object.position.addScaledVector(this.cameraRight, this.localOffset.x);
@@ -308,6 +308,7 @@ export class Weapon {
     this.localRotation
       .copy(frame.view.quaternion)
       .multiply(this.turnLagRotation)
+      .multiply(this.recoilRotation)
       .multiply(this.idleBreathRotation)
       .multiply(this.modelRotation)
       .multiply(this.cycleQuaternion);
@@ -437,9 +438,9 @@ export class Weapon {
     this.updateIdleBreath(delta, frame, horizontalSpeed);
 
     this.localOffset.copy(this.baseOffset);
-    this.localOffset.x += bobX + this.movementLag.x + this.idleBreathOffset.x;
-    this.localOffset.y += bobY + this.movementLag.y + this.idleBreathOffset.y - frame.landingImpulse * tuning.landingDropScale;
-    this.localOffset.z += this.movementLag.z + this.idleBreathOffset.z;
+    this.localOffset.x += bobX + this.movementLag.x + this.idleBreathOffset.x + frame.recoil.weaponOffset.x;
+    this.localOffset.y += bobY + this.movementLag.y + this.idleBreathOffset.y + frame.recoil.weaponOffset.y - frame.landingImpulse * tuning.landingDropScale;
+    this.localOffset.z += this.movementLag.z + this.idleBreathOffset.z + frame.recoil.weaponOffset.z;
   }
 
   private updateWeaponBobPhase(frame: WeaponPresentationFrame, tuning: WeaponPresentationTuning) {
