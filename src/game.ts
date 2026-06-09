@@ -56,6 +56,13 @@ const CROSSHAIR_TRIGGER_FEEDBACK_MS = 90;
 const FIRE_TRAIL_MOVEMENT_SPEED_THRESHOLD = 0.05;
 const VIEWPORT_INFO_HIDE_DELAY_MS = 3000;
 const POST_EFFECTS_OPTIONS: PostEffectsOptions = {
+  bloom: {
+    enabled: true,
+    radius: 0.25,
+    smoothWidth: 0.01,
+    strength: 0.45,
+    threshold: 0.75,
+  },
   turnBlur: {
     attackSeconds: 0.035,
     deadzonePixels: 5,
@@ -394,13 +401,37 @@ export class Game {
   }
 
   private renderFrame(delta: number, viewFrame: ViewFrameState) {
-    if (this.postEffects === null) {
-      this.renderer.render(this.scene, this.fpsCamera.camera);
+    if (this.postEffects === null || !this.postEffects.hasEnabledEffects) {
+      this.renderScenesDirect();
       return;
     }
 
-    this.postEffects.update({ camera: this.fpsCamera.camera, delta, view: viewFrame });
+    const isPostActive = this.postEffects.update({ camera: this.fpsCamera.camera, delta, view: viewFrame });
+
+    if (!isPostActive) {
+      this.renderScenesDirect();
+      return;
+    }
+
     this.postEffects.render();
+  }
+
+  private renderScenesDirect() {
+    const camera = this.fpsCamera.camera;
+    const originalAutoClear = this.renderer.autoClear;
+    const originalLayerMask = camera.layers.mask;
+
+    this.renderer.autoClear = true;
+    camera.layers.set(DEFAULT_RENDER_LAYER);
+    this.renderer.render(this.scene, camera);
+
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    camera.layers.set(WEAPON_RENDER_LAYER);
+    this.renderer.render(this.weaponScene, camera);
+
+    camera.layers.mask = originalLayerMask;
+    this.renderer.autoClear = originalAutoClear;
   }
 
   private handleResize = () => {
